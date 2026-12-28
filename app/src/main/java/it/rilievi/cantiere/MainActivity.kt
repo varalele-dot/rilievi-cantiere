@@ -12,11 +12,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -30,27 +35,48 @@ import java.io.File
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+    private lateinit var piano: TextView
+    private lateinit var stanza: TextView
+    private lateinit var stato: TextView
     private lateinit var messaggio: TextView
     private lateinit var sentito: TextView
-    private lateinit var avvia: Button
-    private lateinit var condividi: Button
-    private val miniature = HashMap<String, Bitmap?>()
+    private lateinit var microfono: Button
     private lateinit var elenco: LinearLayout
     private lateinit var scorri: ScrollView
+    private val miniature = HashMap<String, Bitmap?>()
+
+    private val scuro = Color.parseColor("#1D2022")
+    private val grigio = Color.parseColor("#4A5053")
+    private val linea = Color.parseColor("#C3C7C8")
+    private val rosso = Color.parseColor("#8F2A12")
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Stato.carica(this)
-        messaggio = testo("", 22f, true)
-        sentito = testo("", 14f, false).apply { setTextColor(Color.DKGRAY) }
-        avvia = bottone("Avvia rilievo") { if (Stato.ascolto) { ferma(); Stato.messaggio = "Ascolto fermato. Le misure sono salvate"; disegna() } else chiediEAvvia() }.apply { textSize = 20f; minHeight = dp(72) }
-        condividi = bottone("Condividi") { condividi() }
-        elenco = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scorri = ScrollView(this).apply { addView(elenco) }
+        piano = testo("", 15f, false, grigio)
+        stanza = testo("", 28f, true, scuro).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val testata = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(colonna(piano, stanza), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(tasto("Altro", null, CHIARO, 46) { altro() }.apply { setPadding(dp(18), 0, dp(18), dp(4)) }, LinearLayout.LayoutParams(-2, -2))
+        }
+
+        elenco = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(4)) }
+        scorri = ScrollView(this).apply { background = piastra("#E8EAEA", "#E8EAEA", "#A9AEB0", 12); addView(elenco); clipToOutline = true }
+
+        stato = testo("", 14f, true, Color.WHITE)
+        messaggio = testo("", 24f, true, Color.WHITE).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END }
+        sentito = testo("", 14f, false, Color.parseColor("#C9CECF")).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val pannello = colonna(stato, messaggio, sentito).apply {
+            background = piastra("#2B2F31", "#2B2F31", "#2B2F31", 12); setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+
         val scritto = EditText(this).apply {
-            hint = "Oppure scrivi: parete 4,20 per 2,70"
+            hint = "Scrivi: parete 4,20 per 2,70"
+            background = piastra("#F7F8F8", "#F7F8F8", "#858B8D", 10)
+            setPadding(dp(14), 0, dp(14), 0); textSize = 16f; setTextColor(scuro); setHintTextColor(Color.parseColor("#5A6164"))
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { v, _, _ ->
@@ -61,66 +87,163 @@ class MainActivity : Activity() {
                 true
             }
         }
-        val pagina = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            addView(messaggio); addView(sentito); addView(avvia)
-            addView(fila(bottone("Annulla") {
+
+        val sinistra = colonna(
+            tasto("Foto", icona(R.drawable.ic_foto), CHIARO, 72) {
+                if (Stato.comandi.rilievo.stanze.isEmpty()) { Stato.messaggio = "Prima dimmi la stanza"; disegna() } else scatta()
+            },
+            tasto("Annulla", icona(R.drawable.ic_annulla), CHIARO, 72) {
                 if (Stato.comandi.inNota) { Stato.comandi.scartaNota(); Stato.messaggio = "Nota annullata"; disegna() }
                 else Stato.esegui(this@MainActivity, "annulla", false)
+            })
+        val destra = colonna(
+            tasto("Excel", iconaApp("com.microsoft.office.excel", R.drawable.ic_excel), CHIARO, 72) {
+                Stato.messaggio = Stato.esporta(this@MainActivity); disegna()
             },
-                bottone("Foto") {
-                    if (Stato.comandi.rilievo.stanze.isEmpty()) { Stato.messaggio = "Prima dimmi la stanza"; disegna() } else scatta()
-                }))
-            addView(fila(bottone("Crea Excel") { Stato.messaggio = Stato.esporta(this@MainActivity); disegna() },
-                bottone("Invia su WhatsApp") { invia() }))
-            addView(fila(bottone("Nuovo rilievo") { nuovo() }, condividi, bottone("Mio numero") { chiediNumero(false) }))
-            addView(scritto)
-            addView(scorri, LinearLayout.LayoutParams(-1, 0, 1f))
+            tasto("WhatsApp", iconaApp("com.whatsapp", R.drawable.ic_chat), VERDE, 72) { invia() })
+        listOf(sinistra, destra).forEach { (it.getChildAt(1).layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) }
+        microfono = tasto("Avvia", icona(R.drawable.ic_microfono, 38), GIALLO, 124) {
+            if (Stato.ascolto) { ferma(); Stato.messaggio = "Ascolto fermato. Le misure sono salvate"; disegna() } else chiediEAvvia()
+        }.apply { setPadding(0, dp(24), 0, dp(26)); textSize = 17f }
+        val comandi = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(sinistra, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(microfono, LinearLayout.LayoutParams(dp(124), dp(124)).apply { leftMargin = dp(14); rightMargin = dp(14) })
+            addView(destra, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        setContentView(pagina)
+
+        fun sotto(n: Int, alto: Int = -2, peso: Float = 0f) = LinearLayout.LayoutParams(-1, alto, peso).apply { topMargin = dp(n) }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(18))
+            addView(testata, sotto(0))
+            addView(scorri, sotto(10, 0, 1f))
+            addView(pannello, sotto(14))
+            addView(scritto, sotto(14, dp(48)))
+            addView(comandi, sotto(16))
+        })
     }
 
-    override fun onResume() { super.onResume(); Stato.aggiorna = { disegna() }
-        Stato.apriFotocamera = { scatta() }; Stato.apriWhatsapp = { invia() }; disegna() }
+    override fun onResume() {
+        super.onResume()
+        Stato.aggiorna = { disegna() }; Stato.apriFotocamera = { scatta() }; Stato.apriWhatsapp = { invia() }
+        disegna()
+    }
+
     override fun onPause() { Stato.aggiorna = null; Stato.apriFotocamera = null; Stato.apriWhatsapp = null; super.onPause() }
 
-    private fun testo(s: String, dim: Float, grassetto: Boolean) = TextView(this).apply {
-        text = s; textSize = dim; setTextColor(Color.BLACK); setPadding(0, dp(6), 0, dp(6))
+    private fun testo(s: String, dim: Float, grassetto: Boolean, colore: Int) = TextView(this).apply {
+        text = s; textSize = dim; setTextColor(colore)
         if (grassetto) setTypeface(typeface, Typeface.BOLD)
     }
 
-    private fun bottone(s: String, azione: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 16f; minHeight = dp(52); setOnClickListener { azione() }
+    private fun colonna(vararg v: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        v.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
     }
 
-    private fun fila(vararg v: Button) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER
-        v.forEach { if (v.size > 2) it.textSize = 14f; addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+    /** Colori di un pulsante in rilievo: sopra, sotto, bordo inferiore, scritta. */
+    private class Tinta(val alto: String, val basso: String, val spessore: String, val scritta: String)
+
+    private fun piastra(alto: String, basso: String, bordo: String, raggio: Int) =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor(alto), Color.parseColor(basso))).apply {
+            cornerRadius = dp(raggio).toFloat(); setStroke(maxOf(1, dp(1)), Color.parseColor(bordo))
+        }
+
+    /** Pulsante con spessore visibile, che si abbassa quando lo premi. */
+    private fun tasto(s: String, disegno: Drawable?, t: Tinta, alto: Int, azione: () -> Unit) = Button(this).apply {
+        val raggio = if (alto > 100) alto / 2 else 12
+        val bordo = dp(if (alto > 100) 7 else 5)
+        fun faccia(sopra: Int, sotto: Int) = LayerDrawable(arrayOf<Drawable>(
+            piastra(t.spessore, t.spessore, t.spessore, raggio), piastra(t.alto, t.basso, t.spessore, raggio))).apply {
+            setLayerInset(0, 0, sopra, 0, 0); setLayerInset(1, 0, sopra, 0, sotto)
+        }
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), faccia(bordo - dp(1), dp(1)))
+            addState(intArrayOf(), faccia(0, bordo))
+        }
+        stateListAnimator = null
+        text = s; isAllCaps = false; textSize = 15f; setTextColor(Color.parseColor(t.scritta)); setTypeface(typeface, Typeface.BOLD)
+        minHeight = dp(alto); minimumHeight = dp(alto); minWidth = 0; minimumWidth = 0; maxLines = 1
+        setPadding(0, dp(if (disegno == null) 0 else 9), 0, dp(if (disegno == null) 5 else 11))
+        if (disegno != null) { setCompoundDrawables(null, disegno, null, null); compoundDrawablePadding = dp(2) }
+        setOnClickListener { azione() }
+    }
+
+    private fun icona(id: Int, lato: Int = 28): Drawable? = getDrawable(id)?.apply { setBounds(0, 0, dp(lato), dp(lato)) }
+
+    /** L'icona vera dell'app installata sul telefono; se manca, una generica. */
+    private fun iconaApp(pacchetto: String, riserva: Int): Drawable? =
+        try { packageManager.getApplicationIcon(pacchetto).apply { setBounds(0, 0, dp(28), dp(28)) } }
+        catch (e: PackageManager.NameNotFoundException) { icona(riserva) }
+
+    private fun altro() {
+        AlertDialog.Builder(this).setItems(arrayOf("Nuovo rilievo", "Condividi l'Excel", "Il mio numero WhatsApp")) { _, i ->
+            when (i) {
+                0 -> nuovo()
+                1 -> if (Stato.ultimoFile != null) condividi() else { Stato.messaggio = "Prima crea l'Excel"; disegna() }
+                else -> chiediNumero(false)
+            }
+        }.show()
+    }
+
+    private fun riga(nome: String, valore: String, figlia: Boolean, azione: () -> Unit) = LinearLayout(this).apply {
+        val colore = if (figlia) rosso else scuro
+        gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(44)
+        setPadding(dp(if (figlia) 18 else 0), dp(8), 0, dp(8))
+        addView(testo(nome, 17f, false, colore), LinearLayout.LayoutParams(0, -2, 1f))
+        if (valore.isNotEmpty()) addView(testo(valore, 17f, true, colore), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+        setOnClickListener { azione() }
     }
 
     private fun disegna() {
+        val c = Stato.comandi
+        val ora = c.rilievo.stanze.lastOrNull()
+        piano.text = ora?.piano?.ifEmpty { "Rilievo in corso" } ?: c.rilievo.piano.ifEmpty { "Nuovo rilievo" }
+        stanza.text = ora?.nome ?: "Rilievi cantiere"
+        val (scritta, tinta) = when {
+            c.inNota -> "Scrivo la nota" to "#FFD34D"
+            c.inAttesa -> "Aspetto che completi il comando" to "#FFD34D"
+            Stato.ascolto -> "In ascolto" to "#7FE0A3"
+            else -> "Microfono spento" to "#C9CECF"
+        }
+        stato.text = scritta; stato.setTextColor(Color.parseColor(tinta))
         messaggio.text = Stato.messaggio
         sentito.text = if (Stato.sentito.isEmpty()) "" else "Ho sentito: ${Stato.sentito}"
-        avvia.text = if (Stato.ascolto) "Ferma ascolto" else "Avvia rilievo"
-        condividi.isEnabled = Stato.ultimoFile != null
+        sentito.visibility = if (Stato.sentito.isEmpty()) View.GONE else View.VISIBLE
+        microfono.text = if (Stato.ascolto) "Ferma" else "Avvia"
         elenco.removeAllViews()
-        for (s in Stato.comandi.rilievo.stanze) {
-            elenco.addView(testo(listOf(s.piano, s.nome).filter { it.isNotEmpty() }.joinToString(", "), 19f, true))
+        fun divisore() = elenco.addView(View(this).apply { setBackgroundColor(linea) }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1))))
+        if (c.rilievo.stanze.isEmpty()) elenco.addView(testo("Qui vedrai le misure. Premi Avvia e di' il piano, poi la stanza.", 17f, false, grigio).apply { setPadding(0, dp(12), 0, dp(12)) })
+        for (s in c.rilievo.stanze) {
+            elenco.addView(testo(listOf(s.piano, s.nome).filter { it.isNotEmpty() }.joinToString(", "), 18f, true, scuro).apply { setPadding(0, dp(12), 0, dp(6)) })
+            var pareti = 0; var soffitti = 0
             s.voci.forEachIndexed { i, v ->
+                divisore()
                 if (v.tipo == Tipo.FOTO) {
                     val mini = miniature.getOrPut(v.nome) {
                         BitmapFactory.decodeFile(File(Stato.cartellaFoto(this), v.nome).path, BitmapFactory.Options().apply { inSampleSize = 8 })
                     }
                     elenco.addView(ImageView(this).apply {
                         setImageBitmap(mini); contentDescription = "Foto"; scaleType = ImageView.ScaleType.FIT_START
-                        setPadding(0, dp(6), 0, dp(6)); setOnClickListener { mostraFoto(s, i, v) }
-                    }, LinearLayout.LayoutParams(-1, dp(120), 0f))
+                        setPadding(0, dp(8), 0, dp(8)); setOnClickListener { mostraFoto(s, i, v) }
+                    }, LinearLayout.LayoutParams(-1, dp(120)))
                     return@forEachIndexed
                 }
-                elenco.addView(testo((if (v.tipo == Tipo.DETRAZIONE) "     " else "") + v.parlato(), 17f, false).apply {
-                    minHeight = dp(44); setOnClickListener { correggi(s, i, v) }
-                })
+                val figlia = v.tipo == Tipo.DETRAZIONE || v.tipo == Tipo.DETRAZIONE_SOFFITTO
+                val nome = when {
+                    v.tipo.parete -> v.etichetta().replaceFirst("Parete", "Parete ${++pareti}")
+                    v.tipo.soffitto -> v.etichetta().replaceFirst("Soffitto", "Soffitto ${++soffitti}")
+                    v.tipo == Tipo.DETRAZIONE && v.nome.isNotEmpty() -> Rilievo.maiuscola(v.nome)
+                    v.tipo == Tipo.NOTA -> v.parlato()
+                    else -> v.etichetta()
+                }
+                val valore = when (v.tipo) {
+                    Tipo.NOTA -> ""
+                    Tipo.SPALLA -> v.parlato().removePrefix("Spalla ")
+                    else -> v.valori.joinToString(" × ") { Rilievo.virgola(it) }
+                }
+                elenco.addView(riga(nome, valore, figlia) { correggi(s, i, v) })
             }
         }
         scorri.post { scorri.fullScroll(View.FOCUS_DOWN) }
@@ -263,7 +386,12 @@ class MainActivity : Activity() {
         else { Stato.messaggio = "Serve il permesso del microfono"; disegna() }
     }
 
-    private companion object { const val FOTO = 7 }
+    private companion object {
+        const val FOTO = 7
+        val CHIARO = Tinta("#FAFBFB", "#D9DDDD", "#6E7477", "#1D2022")
+        val VERDE = Tinta("#2C8A52", "#1A6B3B", "#0B3F20", "#FFFFFF")
+        val GIALLO = Tinta("#FFD34D", "#F0AB00", "#946D00", "#1D2022")
+    }
 
     private fun avviaAscolto() {
         Stato.ascolto = true

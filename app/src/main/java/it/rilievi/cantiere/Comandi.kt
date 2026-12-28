@@ -53,6 +53,12 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
             }
             if (p[0] == "larghezza" && attesa?.tipo == Tipo.SPALLA) { out.add(Esito("Prima la lunghezza della spalla", false)); continue }
             if (p[0] == "annulla" && inAttesa) { out.add(annullaAttesa()); continue }
+            // "Detrazione" ... pausa ... "soffitto".
+            if (p[0] == "soffitto" && attesa?.let { it.tipo == Tipo.DETRAZIONE && it.nome.isEmpty() && it.valori.isEmpty() } == true) {
+                attesa = null
+                uno(listOf("detrazione") + p)?.let { out.add(it) }
+                continue
+            }
             if (p[0] !in setOf("annulla", "ripeti", "leggi")) lascia()?.let { out.add(it) }
             uno(p)?.let { out.add(it) }
             if (out.lastOrNull()?.fine == true && i < pezzi.size) break
@@ -105,12 +111,12 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
             return Esito(nuova.parlato())
         }
         v.errore()?.let { return Esito("$it. Ripeti", false) }
-        if (v.tipo != Tipo.DETRAZIONE) modifica { s.voci.add(v) }
+        if (v.tipo != Tipo.DETRAZIONE && v.tipo != Tipo.DETRAZIONE_SOFFITTO) modifica { s.voci.add(v) }
         else {
-            val p = s.voci.indexOfLast { it.tipo.parete }
-            if (p < 0) return Esito("Prima dimmi la parete", false)
+            val p = s.voci.indexOfLast { it.tipo.detrazione == v.tipo }
+            if (p < 0) return Esito("Prima dimmi " + if (v.tipo == Tipo.DETRAZIONE) "la parete" else "il soffitto", false)
             var i = p + 1
-            while (i < s.voci.size && s.voci[i].tipo == Tipo.DETRAZIONE) i++
+            while (i < s.voci.size && s.voci[i].tipo == v.tipo) i++
             modifica { s.voci.add(i, v) }
         }
         ultima = v
@@ -121,7 +127,8 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
 
     private fun misurata(tipo: Tipo, nome: String, t: List<String>): Esito {
         val s = stanza ?: return senzaStanza()
-        if (tipo == Tipo.DETRAZIONE && s.voci.none { it.tipo.parete }) return Esito("Prima dimmi la parete", false)
+        if (tipo == Tipo.DETRAZIONE && s.voci.none { it.tipo.parete || (nome.isEmpty() && t.isEmpty() && it.tipo.soffitto) }) return Esito("Prima dimmi la parete", false)
+        if (tipo == Tipo.DETRAZIONE_SOFFITTO && s.voci.none { it.tipo.soffitto }) return Esito("Prima dimmi il soffitto", false)
         if (tipo == Tipo.LARGHEZZA && s.voci.none { it.tipo == Tipo.SPALLA }) return Esito("Prima dimmi la spalla", false)
         val a = Attesa(tipo, nome)
         attesa = a
@@ -218,7 +225,7 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
             "stanza" -> apri(resto)
             "parete" -> misurata(Tipo.PARETE, "", resto)
             "finestra", "porta" -> misurata(Tipo.DETRAZIONE, p[0], resto)
-            "detrazione" -> {
+            "detrazione" -> if (resto.firstOrNull() == "soffitto") misurata(Tipo.DETRAZIONE_SOFFITTO, "", resto.drop(1)) else {
                 val nome = resto.firstOrNull()?.takeIf { it == "finestra" || it == "porta" }
                 misurata(Tipo.DETRAZIONE, nome ?: "", if (nome != null || resto.firstOrNull() == "superficie") resto.drop(1) else resto)
             }

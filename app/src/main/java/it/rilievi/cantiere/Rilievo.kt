@@ -10,6 +10,7 @@ enum class Tipo(val misure: List<String>, val massimi: List<Double>) {
     DETRAZIONE(listOf("larghezza", "altezza"), listOf(20.0, 12.0)),
     SPALLA(listOf("misura"), listOf(10.0)),
     SOFFITTO(listOf("lunghezza", "larghezza"), listOf(50.0, 50.0)),
+    DETRAZIONE_SOFFITTO(listOf("lunghezza", "larghezza"), listOf(50.0, 50.0)),
     TRIANGOLO(listOf("primo lato", "secondo lato"), listOf(50.0, 50.0)),
     TRAPEZIO(listOf("lato maggiore", "lato minore", "altezza"), listOf(50.0, 50.0, 50.0)),
     /** Solo di passaggio: diventa la seconda misura dell'ultima spalla, senza entrare nei calcoli. */
@@ -18,6 +19,8 @@ enum class Tipo(val misure: List<String>, val massimi: List<Double>) {
     FOTO(emptyList(), emptyList());
 
     val parete get() = this == PARETE || this == PARETE_TRIANGOLO || this == PARETE_TRAPEZIO
+    /** Il tipo delle superfici che si tolgono da questa. */
+    val detrazione get() = if (parete) DETRAZIONE else if (soffitto) DETRAZIONE_SOFFITTO else null
     val soffitto get() = this == SOFFITTO || this == TRIANGOLO || this == TRAPEZIO
 }
 
@@ -26,7 +29,7 @@ data class Voce(val tipo: Tipo, val nome: String = "", val valori: List<Double> 
     fun testo(): String {
         val v = valori.map { Rilievo.punto(it) }
         return when (tipo) {
-            Tipo.PARETE, Tipo.DETRAZIONE, Tipo.SOFFITTO -> "${v[0]}*${v[1]}"
+            Tipo.PARETE, Tipo.DETRAZIONE, Tipo.SOFFITTO, Tipo.DETRAZIONE_SOFFITTO -> "${v[0]}*${v[1]}"
             Tipo.TRIANGOLO, Tipo.PARETE_TRIANGOLO -> "${v[0]}*${v[1]}/2"
             Tipo.TRAPEZIO, Tipo.PARETE_TRAPEZIO -> "(${v[0]}+${v[1]})/2*${v[2]}"
             Tipo.SPALLA, Tipo.LARGHEZZA -> v[0]
@@ -36,7 +39,7 @@ data class Voce(val tipo: Tipo, val nome: String = "", val valori: List<Double> 
 
     fun risultato(): Double = when (tipo) {
         Tipo.PARETE, Tipo.SOFFITTO -> valori[0] * valori[1]
-        Tipo.DETRAZIONE -> -valori[0] * valori[1]
+        Tipo.DETRAZIONE, Tipo.DETRAZIONE_SOFFITTO -> -valori[0] * valori[1]
         Tipo.TRIANGOLO, Tipo.PARETE_TRIANGOLO -> valori[0] * valori[1] / 2
         Tipo.TRAPEZIO, Tipo.PARETE_TRAPEZIO -> (valori[0] + valori[1]) / 2 * valori[2]
         Tipo.SPALLA -> valori[0]
@@ -47,7 +50,8 @@ data class Voce(val tipo: Tipo, val nome: String = "", val valori: List<Double> 
         Tipo.PARETE -> "Parete"
         Tipo.PARETE_TRIANGOLO -> "Parete a triangolo"
         Tipo.PARETE_TRAPEZIO -> "Parete a trapezio"
-        Tipo.DETRAZIONE -> "Detrazione $nome"
+        Tipo.DETRAZIONE -> "Detrazione $nome".trim()
+        Tipo.DETRAZIONE_SOFFITTO -> "Detrazione soffitto"
         Tipo.SPALLA -> "Spalla"
         Tipo.SOFFITTO -> "Soffitto"
         Tipo.TRIANGOLO -> "Soffitto a triangolo"
@@ -81,10 +85,10 @@ class Rilievo {
     var piano = ""
     val stanze = mutableListOf<Stanza>()
 
-    /** Le detrazioni seguono sempre la loro parete, quindi vanno via insieme a lei. */
+    /** Le detrazioni seguono sempre la loro parete o il loro soffitto, quindi vanno via insieme. */
     fun elimina(s: Stanza, i: Int) {
-        val eraParete = s.voci.removeAt(i).tipo.parete
-        if (eraParete) while (i < s.voci.size && s.voci[i].tipo == Tipo.DETRAZIONE) s.voci.removeAt(i)
+        val figlie = s.voci.removeAt(i).tipo.detrazione ?: return
+        while (i < s.voci.size && s.voci[i].tipo == figlie) s.voci.removeAt(i)
     }
 
     fun salva(): String = buildString {
