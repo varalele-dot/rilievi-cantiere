@@ -16,4 +16,4 @@ jobs:
       - run: cp app/build/outputs/apk/debug/app-debug.apk rilievi-cantiere.apk
       - name: Pubblica il link di download
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "v${{ github.run_number }}" rilievi-cantiere.apk --title "Rilievi cantiere ${{ github.run_number }}" --notes "Scarica rilievi-cantiere.apk e aprilo sul telefono."
+        run: gh release create "v${{ github.run_number }}" rilievi-cantiere.apk --title "Rilievi cantiere $(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" --notes "Scarica rilievi-cantiere.apk e aprilo sul telefono."

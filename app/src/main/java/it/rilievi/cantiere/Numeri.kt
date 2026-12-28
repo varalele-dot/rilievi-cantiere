@@ -45,8 +45,16 @@ object Numeri {
 
     fun misura(tokens: List<String>): Double? {
         if (tokens.isEmpty()) return null
-        if (tokens.last().startsWith("centimetr") && tokens.none { it == "metri" || it == "metro" || it == "e" || it == "virgola" })
-            return intero(tokens.dropLast(1))?.let { it / 100.0 }
+        if (tokens.last().startsWith("centimetr") && tokens.none { it == "metri" || it == "metro" }) {
+            val cm = tokens.dropLast(1)
+            cm.singleOrNull()?.replace(',', '.')?.toDoubleOrNull()?.let { return arrotonda(it / 100) }
+            // "due e cinquanta centimetri" sono 2,50 metri; "duecento e cinquanta centimetri" sono 250.
+            val inizio = intero(cm.takeWhile { it != "e" && it != "virgola" })
+            if ("e" !in cm || (inizio != null && inizio >= 100)) {
+                val v = if ("virgola" in cm) misura(cm) else intero(cm.filterNot { it == "e" })?.toDouble()
+                return v?.let { arrotonda(it / 100) }
+            }
+        }
         var t = tokens.filterNot { it.startsWith("centimetr") }
         if (t.isNotEmpty() && (t.last() == "metri" || t.last() == "metro")) t = t.dropLast(1)
         if (t.isEmpty()) return null
@@ -81,6 +89,29 @@ object Numeri {
     fun misure(tokens: List<String>, vararg separatori: String): List<Double>? {
         val parti = mutableListOf(mutableListOf<String>())
         for (t in tokens) if (t in separatori) parti.add(mutableListOf()) else parti.last().add(t)
-        return parti.map { misura(it) ?: return null }
+        // "quattrocento per duecentosettanta centimetri": l'unità detta alla fine vale anche per chi in metri sarebbe assurdo.
+        val cm = parti.last().lastOrNull()?.startsWith("centimetr") == true
+        return parti.map { p ->
+            val v = misura(p) ?: return null
+            if (cm && v > 50 && p.none { it.startsWith("centimetr") || it == "metri" || it == "metro" }) arrotonda(v / 100) else v
+        }
+    }
+
+    private fun arrotonda(v: Double) = Math.round(v * 1000) / 1000.0
+
+    fun tokens(frase: String): List<String> = frase.lowercase()
+        .replace(Regex("(?<=\\d)\\s*cm\\b"), " centimetri").replace(Regex("(?<=\\d)\\s*m\\b"), " metri")
+        .replace(Regex("(?<=\\d)[*x](?=\\d)"), " per ").replace(Regex("[;:!?]|,(?!\\d)|\\.(?!\\d)"), " ")
+        .replace("+", " più ").split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+    /** Le misure come le legge la voce: "4,20" diventa "4 e 20", "5,00" diventa "5". */
+    fun perVoce(s: String): String = s.replace(Regex("(\\d+),(\\d{2,3})(?!\\d)")) {
+        val (m, d) = it.destructured
+        when {
+            d.toInt() == 0 -> m
+            d.length == 3 -> "$m metri e ${d.toInt()} millimetri"
+            d[0] == '0' -> "$m e zero ${d[1]}"
+            else -> "$m e $d"
+        }
     }
 }

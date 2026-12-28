@@ -4,10 +4,12 @@ package it.rilievi.cantiere
 class Comandi(var rilievo: Rilievo = Rilievo()) {
     class Esito(val risposta: String, val ok: Boolean = true, val fine: Boolean = false,
         /** Solo un segnale acustico: l'app resta in ascolto senza parlare sopra chi detta. */
-        val bip: Boolean = false)
+        val bip: Boolean = false,
+        /** Chiede alla schermata di aprire la fotocamera. */
+        val foto: Boolean = false)
 
     private val passati = ArrayDeque<String>()
-    private var nota: StringBuilder? = null
+    @Volatile private var nota: StringBuilder? = null
     val inNota get() = nota != null
 
     /** Comando iniziato ma non finito: aspetta senza limiti di tempo. Con tipo nullo aspetta un nome (piano o stanza). */
@@ -30,8 +32,7 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
 
     /** Restituisce una risposta per ogni comando riconosciuto. Le frasi che non sono comandi vengono ignorate. */
     fun esegui(frase: String, voce: Boolean = true): List<Esito> {
-        val tokens = frase.lowercase().replace(Regex("(?<=\\d)[*x](?=\\d)"), " per ").replace(Regex("[;:!?]|,(?!\\d)|\\.(?!\\d)"), " ")
-            .replace("+", " più ").split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val tokens = Numeri.tokens(frase)
         if (inNota) return detta(frase.trim(), tokens)
         val out = mutableListOf<Esito>()
         val pezzi = dividi(tokens)
@@ -50,6 +51,7 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
                 } else out.add(Esito("Dimmi la nota"))
                 break
             }
+            if (p[0] == "larghezza" && attesa?.tipo == Tipo.SPALLA) { out.add(Esito("Prima la lunghezza della spalla", false)); continue }
             if (p[0] == "annulla" && inAttesa) { out.add(annullaAttesa()); continue }
             if (p[0] !in setOf("annulla", "ripeti", "leggi")) lascia()?.let { out.add(it) }
             uno(p)?.let { out.add(it) }
@@ -61,7 +63,11 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
     private fun dividi(t: List<String>): List<List<String>> {
         val out = mutableListOf<MutableList<String>>()
         for ((i, p) in t.withIndex()) {
-            val unito = i > 0 && t[i - 1] in setOf("detrazione", "nuova", "leggi", "aggiungi")
+            // "Larghezza" è un comando solo per le spalle; altrove è il nome della misura che si sta dettando.
+            val aperto = out.lastOrNull()?.get(0)
+            val misuraAltrui = p == "larghezza" && (if (aperto != null) aperto !in SPALLE
+                else attesa?.tipo.let { it != null && it != Tipo.SPALLA })
+            val unito = misuraAltrui || i > 0 && t[i - 1] in setOf("detrazione", "nuova", "leggi", "aggiungi")
             if (p in CHIAVI && !unito) out.add(mutableListOf(p)) else out.lastOrNull()?.add(p)
         }
         return out
@@ -77,6 +83,8 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
         return chiudiNota()
     }
 
+    fun scartaNota() { nota = null }
+
     fun chiudiNota(): List<Esito> {
         val testo = nota?.toString()?.trim().orEmpty()
         nota = null
@@ -88,10 +96,18 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
 
     private fun aggiungi(v: Voce, risposta: String = v.parlato()): Esito {
         val s = stanza ?: return senzaStanza()
+        if (v.tipo == Tipo.LARGHEZZA) {
+            val i = s.voci.indexOfLast { it.tipo == Tipo.SPALLA }
+            if (i < 0) return Esito("Prima dimmi la spalla", false)
+            val nuova = s.voci[i].copy(valori = listOf(s.voci[i].valori[0], v.valori[0]))
+            modifica { s.voci[i] = nuova }
+            ultima = nuova
+            return Esito(nuova.parlato())
+        }
         v.errore()?.let { return Esito("$it. Ripeti", false) }
         if (v.tipo != Tipo.DETRAZIONE) modifica { s.voci.add(v) }
         else {
-            val p = s.voci.indexOfLast { it.tipo == Tipo.PARETE }
+            val p = s.voci.indexOfLast { it.tipo.parete }
             if (p < 0) return Esito("Prima dimmi la parete", false)
             var i = p + 1
             while (i < s.voci.size && s.voci[i].tipo == Tipo.DETRAZIONE) i++
@@ -105,7 +121,8 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
 
     private fun misurata(tipo: Tipo, nome: String, t: List<String>): Esito {
         val s = stanza ?: return senzaStanza()
-        if (tipo == Tipo.DETRAZIONE && s.voci.none { it.tipo == Tipo.PARETE }) return Esito("Prima dimmi la parete", false)
+        if (tipo == Tipo.DETRAZIONE && s.voci.none { it.tipo.parete }) return Esito("Prima dimmi la parete", false)
+        if (tipo == Tipo.LARGHEZZA && s.voci.none { it.tipo == Tipo.SPALLA }) return Esito("Prima dimmi la spalla", false)
         val a = Attesa(tipo, nome)
         attesa = a
         return continua(t) ?: Esito("${a.titolo()}: ${a.manca()}", bip = true)
@@ -136,20 +153,32 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
             attesa = null
             return uno(listOf(a.nome) + t)
         }
-        if (tipo == Tipo.SOFFITTO && a.valori.isEmpty()) {
-            val forma = mapOf("triangolo" to Tipo.TRIANGOLO, "trapezio" to Tipo.TRAPEZIO, "rettangolo" to Tipo.SOFFITTO)[t[0]]
+        if ((tipo.parete || tipo.soffitto) && a.valori.isEmpty()) {
+            val f = if (t[0] == "a") t.drop(1) else t
+            val forma = when (f.firstOrNull()) {
+                "triangolo", "triangolare" -> if (tipo.parete) Tipo.PARETE_TRIANGOLO else Tipo.TRIANGOLO
+                "trapezio" -> if (tipo.parete) Tipo.PARETE_TRAPEZIO else Tipo.TRAPEZIO
+                "rettangolo" -> if (tipo.parete) Tipo.PARETE else Tipo.SOFFITTO
+                else -> null
+            }
             if (forma != null) {
                 a.tipo = forma
-                return continua(t.drop(1)) ?: Esito("${a.titolo()}: ${a.manca()}", bip = true)
+                return continua(f.drop(1)) ?: Esito("${a.titolo()}: ${a.manca()}", bip = true)
             }
         }
         if (t.none { Numeri.parole.containsKey(it) || it.any(Char::isDigit) }) return null
+
+        // Si può dire anche il nome della misura: "larghezza uno e venti altezza uno e quaranta".
+        val attesaOra = tipo.misure[a.valori.size]
+        if (t[0] in NOMI && t[0] != attesaOra && attesaOra in NOMI) return Esito("Prima la $attesaOra", false)
+        val sep = if (tipo == Tipo.SPALLA) "più" else "per"
+        t = t.filterNot { it in setOf("maggiore", "minore", "primo", "secondo") }.map { if (it in NOMI || it == "lato") sep else it }
+        t = t.filterIndexed { i, p -> p != sep || (i > 0 && t[i - 1] != sep) }
 
         // Una pausa dentro la misura: "quattro" ... "e venti".
         val prima = a.valori.lastOrNull()
         val unisci = prima != null && prima % 1.0 == 0.0 && (t[0] == "e" || t[0] == "virgola")
         if (unisci) t = listOf(prima!!.toInt().toString()) + t
-        val sep = if (tipo == Tipo.SPALLA) "più" else "per"
         t = t.dropWhile { it == sep }.dropLastWhile { it == sep }
         val nuove = Numeri.misure(t, sep) ?: return Esito("Non ho capito. Ripeti ${a.tipo!!.misure[a.valori.size]}", false)
         val tutte = (if (unisci) a.valori.dropLast(1) else a.valori) + nuove
@@ -193,13 +222,11 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
                 val nome = resto.firstOrNull()?.takeIf { it == "finestra" || it == "porta" }
                 misurata(Tipo.DETRAZIONE, nome ?: "", if (nome != null || resto.firstOrNull() == "superficie") resto.drop(1) else resto)
             }
+            "larghezza" -> misurata(Tipo.LARGHEZZA, "", resto)
+            "aggiungi" -> if ("foto" !in resto.take(2)) null
+                else if (stanza == null) senzaStanza() else Esito("Fotocamera", foto = true)
             "spalla", "spalle", "testata", "testate" -> misurata(Tipo.SPALLA, "", resto)
-            "soffitto" -> when (resto.firstOrNull()) {
-                "triangolo" -> misurata(Tipo.TRIANGOLO, "", resto.drop(1))
-                "trapezio" -> misurata(Tipo.TRAPEZIO, "", resto.drop(1))
-                "rettangolo" -> misurata(Tipo.SOFFITTO, "", resto.drop(1))
-                else -> misurata(Tipo.SOFFITTO, "", resto)
-            }
+            "soffitto" -> misurata(Tipo.SOFFITTO, "", resto)
             "annulla" -> {
                 val prima = passati.removeLastOrNull() ?: return Esito("Niente da annullare", false)
                 rilievo = Rilievo.carica(prima); ultima = stanza?.voci?.lastOrNull()
@@ -229,12 +256,22 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
         return Esito("Stanza $n")
     }
 
+    /** Aggiunge una foto già salvata alla stanza in cui è stata scattata. */
+    fun aggiungiFoto(indiceStanza: Int, file: String): Boolean {
+        val s = rilievo.stanze.getOrNull(indiceStanza) ?: return false
+        modifica { s.voci.add(Voce(Tipo.FOTO, file)) }
+        return true
+    }
+
     companion object {
+        private val SPALLE = setOf("spalla", "spalle", "testata", "testate")
+        private val NOMI = setOf("lunghezza", "larghezza", "altezza")
         private val CHIAVI = setOf("piano", "nuova", "stanza", "parete", "finestra", "porta", "detrazione", "spalla", "spalle",
-            "testata", "testate", "soffitto", "aggiungi", "annulla", "ripeti", "leggi", "fine")
+            "testata", "testate", "soffitto", "larghezza", "aggiungi", "annulla", "ripeti", "leggi", "fine")
 
         /** Le sole parole che il riconoscitore ascolta fuori dalle note. */
-        val vocabolario: List<String> = (CHIAVI + listOf("superficie", "triangolo", "trapezio", "rettangolo", "nota", "ultima",
+        val vocabolario: List<String> = (CHIAVI + listOf("superficie", "triangolo", "trapezio", "rettangolo", "triangolare", "lunghezza", "altezza", "lato", "maggiore",
+            "minore", "foto", "nota", "ultima",
             "rilievo", "per", "più", "e", "virgola", "metri", "metro", "centimetri", "mezzo",
             "terra", "interrato", "seminterrato", "rialzato", "primo", "secondo", "terzo", "quarto", "quinto", "sesto",
             "mansarda", "sottotetto", "cucina", "soggiorno", "salone", "sala", "pranzo", "bagno", "camera", "cameretta",

@@ -41,7 +41,7 @@ class AscoltoService : Service() {
     private var avviato = false
     @Volatile private var attivo = false
     @Volatile private var muto = false
-    @Volatile private var inNota = false
+    private val inNota get() = Stato.comandi.inNota
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -60,13 +60,13 @@ class AscoltoService : Service() {
         sveglia = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rilievi:ascolto")
         sveglia?.acquire(10 * 60 * 60 * 1000L)
         Stato.carica(this)
-        inNota = Stato.comandi.inNota
         mostra("Preparo il riconoscimento vocale…")
 
         bip = try { ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: RuntimeException) { null }
         tts = TextToSpeech(this) { esito ->
             if (esito == TextToSpeech.SUCCESS) {
                 val l = tts?.setLanguage(Locale.ITALY) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                tts?.setSpeechRate(1.5f)
                 ttsPronto = l >= TextToSpeech.LANG_AVAILABLE
             }
         }
@@ -89,7 +89,7 @@ class AscoltoService : Service() {
     private fun parla(s: String) {
         if (!ttsPronto) return
         muto = true
-        if (tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "r") != TextToSpeech.SUCCESS) muto = false
+        if (tts?.speak(Numeri.perVoce(s), TextToSpeech.QUEUE_FLUSH, null, "r") != TextToSpeech.SUCCESS) muto = false
     }
 
     @SuppressLint("MissingPermission")
@@ -119,8 +119,9 @@ class AscoltoService : Service() {
                 val n = mic.read(buf, 0, buf.size)
                 check(n >= 0) { "errore del microfono" }
                 if (muto) { eraMuto = true; continue }
-                val r = if (inNota) libero else comandi
-                if (eraMuto || eraNota != inNota) { r.reset(); eraMuto = false; eraNota = inNota }
+                val nota = inNota
+                val r = if (nota) libero else comandi
+                if (eraMuto || eraNota != nota) { r.reset(); eraMuto = false; eraNota = nota }
                 if (n > 0 && r.acceptWaveForm(buf, n)) {
                     val testo = JSONObject(r.result).optString("text").trim()
                     if (testo.isNotEmpty()) principale.post { if (attivo) sentita(testo) }
@@ -135,7 +136,6 @@ class AscoltoService : Service() {
 
     private fun sentita(testo: String) {
         val esiti = Stato.esegui(this, testo, true)
-        inNota = Stato.comandi.inNota
         if (esiti.isEmpty()) return
         // In attesa delle misure basta un segnale breve: il microfono resta aperto.
         if (esiti.last().bip) bip?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) else parla(Stato.messaggio)

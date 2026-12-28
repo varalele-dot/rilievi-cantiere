@@ -2,9 +2,14 @@ package it.rilievi.cantiere
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -18,13 +23,24 @@ object Stato {
     var sentito = ""
     var ultimoFile: Uri? = null
     var aggiorna: (() -> Unit)? = null
+    /** Impostate dalla schermata solo quando è visibile: Android non lascia aprire altre app a schermo spento. */
+    var apriFotocamera: (() -> Unit)? = null
+    var apriWhatsapp: (() -> Unit)? = null
     private var caricato = false
+
+    fun pref(c: Context) = c.getSharedPreferences("rilievi", Context.MODE_PRIVATE)
+    fun cartellaFoto(c: Context) = File(c.filesDir, "foto").apply { mkdirs() }
+    private fun impronta() = comandi.rilievo.salva().hashCode().toString()
+
+    /** Vero se dopo l'ultimo Excel il rilievo è cambiato. */
+    fun daEsportare(c: Context) = ultimoFile == null || pref(c).getString("esportato", "") != impronta()
 
     private fun file(c: Context) = File(c.filesDir, "rilievo.txt")
 
     fun carica(c: Context) {
         if (caricato) return
         caricato = true
+        ultimoFile = pref(c).getString("ultimoFile", null)?.let { Uri.parse(it) }
         val f = file(c)
         if (f.exists()) try { comandi.rilievo = Rilievo.carica(f.readText()) }
         catch (e: Exception) { f.copyTo(File(c.filesDir, "rilievo-danneggiato.txt"), true) }
@@ -43,7 +59,15 @@ object Stato {
         if (esiti.isNotEmpty()) {
             salva(c)
             messaggio = esiti.joinToString(". ") { it.risposta }
-            if (esiti.any { it.fine }) messaggio = esporta(c)
+            if (esiti.any { it.foto }) {
+                val apri = apriFotocamera
+                if (apri != null) apri() else messaggio = "Accendi lo schermo e apri l'app per fare la foto"
+            }
+            if (esiti.any { it.fine }) {
+                val prima = ultimoFile
+                messaggio = esporta(c)
+                if (ultimoFile != prima) apriWhatsapp?.invoke()
+            }
         }
         aggiorna?.invoke()
         return esiti
@@ -58,10 +82,49 @@ object Stato {
                 put(MediaStore.MediaColumns.MIME_TYPE, MIME)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/Rilievi")
             })!!
-            c.contentResolver.openOutputStream(uri)!!.use { Excel.scrivi(comandi.rilievo, it) }
+            c.contentResolver.openOutputStream(uri)!!.use { Excel.scrivi(comandi.rilievo, it, cartellaFoto(c)) }
             ultimoFile = uri
-            "Excel salvato in Documenti, cartella Rilievi"
+            pref(c).edit().putString("ultimoFile", uri.toString()).putString("esportato", impronta()).apply()
+            "Excel salvato. Ora puoi inviarlo su WhatsApp"
         } catch (e: Exception) { "Excel non salvato: ${e.message}" }
+    }
+
+    fun nuovo(c: Context) {
+        comandi.nuovoRilievo()
+        cartellaFoto(c).listFiles()?.forEach { it.delete() }
+        ultimoFile = null; sentito = ""; messaggio = "Premi Avvia rilievo"
+        pref(c).edit().remove("ultimoFile").remove("esportato").apply()
+        salva(c)
+    }
+
+    const val MAX_FOTO = 1_000_000
+
+    /** Raddrizza e riduce lo scatto: lato lungo 1600 pixel e mai oltre 1 MB. Da usare fuori dal thread principale. */
+    fun riduci(c: Context, uri: Uri): ByteArray? {
+        val r = c.contentResolver
+        val misura = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        r.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, misura) }
+        val lato = maxOf(misura.outWidth, misura.outHeight)
+        if (lato <= 0) return null
+        val gradi = r.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }.let {
+            when (it) { ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f }
+        }
+        val o = BitmapFactory.Options()
+        o.inSampleSize = 1
+        while (lato / (o.inSampleSize * 2) >= 1600) o.inSampleSize *= 2
+        val b = r.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } ?: return null
+        var pixel = 1600f
+        while (true) {
+            val s = minOf(1f, pixel / maxOf(b.width, b.height))
+            val m = Matrix().apply { postScale(s, s); postRotate(gradi) }
+            val ridotta = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+            for (q in intArrayOf(82, 70, 58)) {
+                val out = ByteArrayOutputStream()
+                ridotta.compress(Bitmap.CompressFormat.JPEG, q, out)
+                if (out.size() <= MAX_FOTO) return out.toByteArray()
+            }
+            pixel *= 0.75f
+        }
     }
 
     const val MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
