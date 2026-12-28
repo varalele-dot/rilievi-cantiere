@@ -39,7 +39,7 @@ object Stato {
 
     fun esegui(c: Context, frase: String, voce: Boolean): List<Comandi.Esito> {
         val esiti = comandi.esegui(frase, voce)
-        if (esiti.isNotEmpty() || comandi.inNota) sentito = frase
+        if (esiti.isNotEmpty() || comandi.inNota || comandi.inAttesa) sentito = frase
         if (esiti.isNotEmpty()) {
             salva(c)
             messaggio = esiti.joinToString(". ") { it.risposta }

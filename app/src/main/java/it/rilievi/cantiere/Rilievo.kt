@@ -2,7 +2,16 @@ package it.rilievi.cantiere
 
 import java.util.Locale
 
-enum class Tipo { PARETE, DETRAZIONE, SPALLA, SOFFITTO, TRIANGOLO, TRAPEZIO, NOTA }
+/** Per ogni tipo: quali misure servono, nell'ordine, e il valore massimo credibile di ognuna. */
+enum class Tipo(val misure: List<String>, val massimi: List<Double>) {
+    PARETE(listOf("lunghezza", "altezza"), listOf(50.0, 12.0)),
+    DETRAZIONE(listOf("larghezza", "altezza"), listOf(20.0, 12.0)),
+    SPALLA(listOf("misura"), listOf(10.0)),
+    SOFFITTO(listOf("lunghezza", "larghezza"), listOf(50.0, 50.0)),
+    TRIANGOLO(listOf("primo lato", "secondo lato"), listOf(50.0, 50.0)),
+    TRAPEZIO(listOf("lato maggiore", "lato minore", "altezza"), listOf(50.0, 50.0, 50.0)),
+    NOTA(emptyList(), emptyList())
+}
 
 data class Voce(val tipo: Tipo, val nome: String = "", val valori: List<Double> = emptyList()) {
     /** Le misure come testo, per esempio 3.45*2.70 */
@@ -42,13 +51,7 @@ data class Voce(val tipo: Tipo, val nome: String = "", val valori: List<Double> 
     /** Null se le misure sono plausibili, altrimenti il motivo. */
     fun errore(): String? {
         if (tipo == Tipo.NOTA) return null
-        val max = when (tipo) {
-            Tipo.PARETE -> listOf(50.0, 12.0)
-            Tipo.DETRAZIONE -> listOf(20.0, 12.0)
-            Tipo.SPALLA -> listOf(10.0)
-            Tipo.TRAPEZIO -> listOf(50.0, 50.0, 50.0)
-            else -> listOf(50.0, 50.0)
-        }
+        val max = tipo.massimi
         if (valori.size != max.size) return "Mancano delle misure"
         valori.forEachIndexed { i, v -> if (v <= 0 || v > max[i]) return "Misura strana, ${Rilievo.virgola(v)} metri" }
         return null

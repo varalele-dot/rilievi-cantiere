@@ -2,11 +2,21 @@ package it.rilievi.cantiere
 
 /** Interpreta i comandi e aggiorna il rilievo. Non dipende da Android. */
 class Comandi(var rilievo: Rilievo = Rilievo()) {
-    class Esito(val risposta: String, val ok: Boolean = true, val fine: Boolean = false)
+    class Esito(val risposta: String, val ok: Boolean = true, val fine: Boolean = false,
+        /** Solo un segnale acustico: l'app resta in ascolto senza parlare sopra chi detta. */
+        val bip: Boolean = false)
 
     private val passati = ArrayDeque<String>()
     private var nota: StringBuilder? = null
     val inNota get() = nota != null
+
+    /** Comando iniziato ma non finito: aspetta senza limiti di tempo. Con tipo nullo aspetta un nome (piano o stanza). */
+    private class Attesa(var tipo: Tipo?, val nome: String, val valori: MutableList<Double> = mutableListOf()) {
+        fun titolo() = if (tipo == null) Rilievo.maiuscola(nome) else Voce(tipo!!, nome).etichetta().trim()
+        fun manca() = if (tipo == null) "quale?" else tipo!!.misure[valori.size] + "?"
+    }
+    private var attesa: Attesa? = null
+    val inAttesa get() = attesa != null
 
     private val stanza get() = rilievo.stanze.lastOrNull()
 
@@ -16,7 +26,7 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
         blocco()
     }
 
-    fun nuovoRilievo() { passati.clear(); nota = null; rilievo = Rilievo() }
+    fun nuovoRilievo() { passati.clear(); nota = null; attesa = null; rilievo = Rilievo() }
 
     /** Restituisce una risposta per ogni comando riconosciuto. Le frasi che non sono comandi vengono ignorate. */
     fun esegui(frase: String, voce: Boolean = true): List<Esito> {
@@ -25,8 +35,11 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
         if (inNota) return detta(frase.trim(), tokens)
         val out = mutableListOf<Esito>()
         val pezzi = dividi(tokens)
+        val testa = tokens.take(tokens.size - pezzi.sumOf { it.size })
+        if (testa.isNotEmpty() && inAttesa) continua(testa)?.let { out.add(it) }
         for ((i, p) in pezzi.withIndex()) {
             if (p[0] == "aggiungi" && p.getOrNull(1) == "nota") {
+                lascia()?.let { out.add(it) }
                 if (stanza == null) { out.add(senzaStanza()); break }
                 nota = StringBuilder()
                 // A voce il testo dopo il comando non è affidabile: la nota si detta dopo la risposta.
@@ -37,6 +50,8 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
                 } else out.add(Esito("Dimmi la nota"))
                 break
             }
+            if (p[0] == "annulla" && inAttesa) { out.add(annullaAttesa()); continue }
+            if (p[0] !in setOf("annulla", "ripeti", "leggi")) lascia()?.let { out.add(it) }
             uno(p)?.let { out.add(it) }
             if (out.lastOrNull()?.fine == true && i < pezzi.size) break
         }
@@ -89,14 +104,83 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
     private var ultima: Voce? = null
 
     private fun misurata(tipo: Tipo, nome: String, t: List<String>): Esito {
-        val v = Numeri.misure(t, "per") ?: return Esito("Non ho capito le misure. Ripeti", false)
-        return aggiungi(Voce(tipo, nome, v))
+        val s = stanza ?: return senzaStanza()
+        if (tipo == Tipo.DETRAZIONE && s.voci.none { it.tipo == Tipo.PARETE }) return Esito("Prima dimmi la parete", false)
+        val a = Attesa(tipo, nome)
+        attesa = a
+        return continua(t) ?: Esito("${a.titolo()}: ${a.manca()}", bip = true)
     }
+
+    /** Un comando nuovo sostituisce quello in attesa; avvisa se una misura era già stata presa. */
+    private fun lascia(): Esito? {
+        val a = attesa ?: return null
+        attesa = null
+        return if (a.valori.isEmpty()) null else Esito("${a.titolo()} non completa, scartata", false)
+    }
+
+    private fun annullaAttesa(): Esito {
+        val a = attesa!!
+        if (a.valori.isEmpty()) { attesa = null; return Esito("${a.titolo()} annullata") }
+        a.valori.removeAt(a.valori.size - 1)
+        return Esito("Ripeti ${a.tipo!!.misure[a.valori.size]}")
+    }
+
+    /** Aggiunge le parole appena sentite al comando in attesa. Null se non c'entrano: si continua ad aspettare. */
+    private fun continua(parole: List<String>): Esito? {
+        val a = attesa ?: return null
+        var t = parole.dropWhile { it == "[unk]" }.dropLastWhile { it == "[unk]" }
+        if (t.isEmpty()) return null
+        val tipo = a.tipo
+        if (tipo == null) {
+            if ("[unk]" in t) return Esito("Non ho capito il nome. Ripeti", false)
+            attesa = null
+            return uno(listOf(a.nome) + t)
+        }
+        if (tipo == Tipo.SOFFITTO && a.valori.isEmpty()) {
+            val forma = mapOf("triangolo" to Tipo.TRIANGOLO, "trapezio" to Tipo.TRAPEZIO, "rettangolo" to Tipo.SOFFITTO)[t[0]]
+            if (forma != null) {
+                a.tipo = forma
+                return continua(t.drop(1)) ?: Esito("${a.titolo()}: ${a.manca()}", bip = true)
+            }
+        }
+        if (t.none { Numeri.parole.containsKey(it) || it.any(Char::isDigit) }) return null
+
+        // Una pausa dentro la misura: "quattro" ... "e venti".
+        val prima = a.valori.lastOrNull()
+        val unisci = prima != null && prima % 1.0 == 0.0 && (t[0] == "e" || t[0] == "virgola")
+        if (unisci) t = listOf(prima!!.toInt().toString()) + t
+        val sep = if (tipo == Tipo.SPALLA) "più" else "per"
+        t = t.dropWhile { it == sep }.dropLastWhile { it == sep }
+        val nuove = Numeri.misure(t, sep) ?: return Esito("Non ho capito. Ripeti ${a.tipo!!.misure[a.valori.size]}", false)
+        val tutte = (if (unisci) a.valori.dropLast(1) else a.valori) + nuove
+        if (tipo == Tipo.SPALLA) return spalle(tutte)
+        if (tutte.size > tipo.misure.size) return Esito("Troppe misure. Ripeti ${tipo.misure[a.valori.size]}", false)
+        tutte.forEachIndexed { i, v ->
+            if (v <= 0 || v > tipo.massimi[i]) return Esito("Misura strana, ${Rilievo.virgola(v)} metri. Ripeti ${tipo.misure[a.valori.size]}", false)
+        }
+        a.valori.clear(); a.valori.addAll(tutte)
+        if (tutte.size < tipo.misure.size) return Esito("${Rilievo.virgola(tutte.last())}. ${Rilievo.maiuscola(a.manca())}")
+        attesa = null
+        return aggiungi(Voce(tipo, a.nome, tutte))
+    }
+
+    private fun spalle(v: List<Double>): Esito {
+        val s = stanza ?: return senzaStanza()
+        val voci = v.map { Voce(Tipo.SPALLA, "", listOf(it)) }
+        voci.firstNotNullOfOrNull { it.errore() }?.let { return Esito("$it. Ripeti", false) }
+        attesa = null
+        modifica { s.voci.addAll(voci) }
+        ultima = voci.last()
+        return Esito("Spalla " + v.joinToString(" più ") { Rilievo.virgola(it) })
+    }
+
+    private fun aspettaNome(cosa: String): Esito { attesa = Attesa(null, cosa); return Esito("${Rilievo.maiuscola(cosa)}: quale?", bip = true) }
 
     private fun uno(p: List<String>): Esito? {
         val resto = p.drop(1)
         return when (p[0]) {
             "piano" -> {
+                if (resto.isEmpty()) return aspettaNome("piano")
                 val n = nomeValido(resto) ?: return Esito("Non ho capito il piano", false)
                 modifica { rilievo.piano = "Piano $n" }
                 Esito(rilievo.piano)
@@ -109,15 +193,7 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
                 val nome = resto.firstOrNull()?.takeIf { it == "finestra" || it == "porta" }
                 misurata(Tipo.DETRAZIONE, nome ?: "", if (nome != null || resto.firstOrNull() == "superficie") resto.drop(1) else resto)
             }
-            "spalla", "spalle", "testata", "testate" -> {
-                val v = Numeri.misure(resto, "più") ?: return Esito("Non ho capito la misura. Ripeti", false)
-                val voci = v.map { Voce(Tipo.SPALLA, "", listOf(it)) }
-                val s = stanza ?: return senzaStanza()
-                voci.firstNotNullOfOrNull { it.errore() }?.let { return Esito("$it. Ripeti", false) }
-                modifica { s.voci.addAll(voci) }
-                ultima = voci.last()
-                Esito("Spalla " + v.joinToString(" più ") { Rilievo.virgola(it) })
-            }
+            "spalla", "spalle", "testata", "testate" -> misurata(Tipo.SPALLA, "", resto)
             "soffitto" -> when (resto.firstOrNull()) {
                 "triangolo" -> misurata(Tipo.TRIANGOLO, "", resto.drop(1))
                 "trapezio" -> misurata(Tipo.TRAPEZIO, "", resto.drop(1))
@@ -146,6 +222,7 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
     }
 
     private fun apri(t: List<String>): Esito {
+        if (t.isEmpty()) return aspettaNome("stanza")
         val n = nomeValido(t) ?: return Esito("Non ho capito il nome della stanza", false)
         modifica { rilievo.stanze.add(Stanza(rilievo.piano, Rilievo.maiuscola(n))) }
         ultima = null

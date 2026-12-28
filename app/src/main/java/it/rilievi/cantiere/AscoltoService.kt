@@ -9,8 +9,10 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
@@ -33,6 +35,7 @@ class AscoltoService : Service() {
     private val principale = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ttsPronto = false
+    private var bip: ToneGenerator? = null
     private var sveglia: PowerManager.WakeLock? = null
     private var ciclo: Thread? = null
     private var avviato = false
@@ -60,6 +63,7 @@ class AscoltoService : Service() {
         inNota = Stato.comandi.inNota
         mostra("Preparo il riconoscimento vocale…")
 
+        bip = try { ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: RuntimeException) { null }
         tts = TextToSpeech(this) { esito ->
             if (esito == TextToSpeech.SUCCESS) {
                 val l = tts?.setLanguage(Locale.ITALY) ?: TextToSpeech.LANG_NOT_SUPPORTED
@@ -133,7 +137,8 @@ class AscoltoService : Service() {
         val esiti = Stato.esegui(this, testo, true)
         inNota = Stato.comandi.inNota
         if (esiti.isEmpty()) return
-        parla(Stato.messaggio)
+        // In attesa delle misure basta un segnale breve: il microfono resta aperto.
+        if (esiti.last().bip) bip?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) else parla(Stato.messaggio)
         // Lascia il tempo di pronunciare la conferma prima di chiudere.
         if (esiti.any { it.fine }) { attivo = false; principale.postDelayed({ stopSelf() }, 5000) }
     }
@@ -142,6 +147,7 @@ class AscoltoService : Service() {
         attivo = false
         Stato.ascolto = false
         tts?.shutdown()
+        bip?.release()
         sveglia?.let { if (it.isHeld) it.release() }
         Stato.aggiorna?.invoke()
         super.onDestroy()
