@@ -12,7 +12,7 @@
     </queries>
     <application
         android:allowBackup="true"
-        android:icon="@drawable/icona"
+        android:icon="@mipmap/icona"
         android:label="@string/app_name"
         android:theme="@style/Tema">
         <activity

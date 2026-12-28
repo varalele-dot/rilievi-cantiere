@@ -8,4 +8,5 @@
         <item name="android:forceDarkAllowed">false</item>
     </style>
     <color name="sfondo">#D3D6D6</color>
+    <color name="icona_sfondo">#2B2F31</color>
 </resources>
