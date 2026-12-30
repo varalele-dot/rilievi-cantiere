@@ -33,6 +33,8 @@ object Stato {
     var parla: ((String) -> Unit)? = null
     /** Il microfono sta già ascoltando davvero. */
     var pronto = false
+    /** Il rilievo è finito e l'ascolto si sta spegnendo. */
+    var inChiusura = false
     val custode = Custode(null)
     private var caricato = false
 
@@ -114,7 +116,7 @@ object Stato {
     fun nuovo(c: Context) {
         comandi.nuovoRilievo(); comandi.chiediTitolo()
         cartellaFoto(c).listFiles()?.forEach { it.delete() }
-        ultimoFile = null; sentito = ""; messaggio = "Come si chiama il rilievo?"
+        ultimoFile = null; sentito = ""; messaggio = Comandi.CHIEDI_TITOLO
         pref(c).edit().remove("ultimoFile").remove("esportato").apply()
         salva(c)
     }

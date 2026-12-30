@@ -193,7 +193,11 @@ class MainActivity : Activity() {
         mostra()
         d.setOnDismissListener {
             aperto = false; Stato.dettatura = null
-            if (n < FRASI.size) { Stato.messaggio = "Taratura interrotta. La trovi in Altro"; disegna() }
+            if (n < FRASI.size) {
+                Stato.messaggio = "Taratura interrotta. La trovi in Altro"
+                if (Stato.pronto) riprendiDomande()
+                disegna()
+            }
         }
         Stato.dettatura = { f ->
             if (f.timbro != null && f.quadri >= 100) raccolti.add(f.timbro)
@@ -207,12 +211,27 @@ class MainActivity : Activity() {
                     if (buona) Stato.salvaTimbro(this, Timbro.media(raccolti))
                     d.dismiss()
                     Stato.messaggio = if (buona) "Ho imparato la tua voce" else "Ho sentito troppo poco. Rifai la taratura da Altro"
-                    Stato.parla?.invoke(Stato.messaggio); disegna()
+                    if (!riprendiDomande()) Stato.parla?.invoke(Stato.messaggio)
+                    disegna()
                 }
             }
         }
         if (!Stato.ascolto) avviaAscolto()
         d.show(); aggiornaStato()
+    }
+
+    /** Dopo la taratura si torna alle domande iniziali, se il rilievo è vuoto. */
+    private fun riprendiDomande(): Boolean {
+        val d = Stato.comandi.domanda() ?: return false
+        Stato.messaggio = "${Stato.messaggio}. $d"
+        Stato.parla?.invoke(Stato.messaggio)
+        return true
+    }
+
+    /** Accende l'ascolto; se il rilievo precedente si sta ancora chiudendo aspetta che finisca. */
+    private fun accendi() {
+        if (Stato.inChiusura) { ferma(); window.decorView.postDelayed({ accendi() }, 300); return }
+        if (!Stato.ascolto) conMicrofono { proponiTaratura { avviaAscolto() } }
     }
 
     private fun schizza() {
@@ -235,7 +254,7 @@ class MainActivity : Activity() {
         piano.text = listOf(if (ora != null) c.rilievo.titolo else "", ora?.piano ?: c.rilievo.piano).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { if (ora == null) "Nuovo rilievo" else "Rilievo in corso" }
         stanza.text = ora?.nome ?: c.rilievo.titolo.ifEmpty { "Rilievi cantiere" }
         val (scritta, tinta) = when {
-            c.libero == Comandi.Libero.TITOLO -> "Di' il titolo del rilievo" to "#FFD34D"
+            c.libero == Comandi.Libero.TITOLO -> "Di' il nome del rilievo" to "#FFD34D"
             c.libero == Comandi.Libero.NOME_NOTA -> "Di' il titolo della nota" to "#FFD34D"
             c.libero != null -> "Scrivo la nota: chiudi con fine nota" to "#FFD34D"
             c.inElenco -> "Detta le misure: chiudi con stop" to "#FFD34D"
@@ -322,11 +341,11 @@ class MainActivity : Activity() {
 
     private fun nuovo() {
         AlertDialog.Builder(this).setTitle("Nuovo rilievo")
-            .setMessage("Poi ti chiedo il titolo. Il rilievo attuale viene cancellato dall'app. I file Excel già creati restano.")
+            .setMessage("Poi ti chiedo il nome e il piano. Il rilievo attuale viene cancellato dall'app. I file Excel già creati restano.")
             .setPositiveButton("Cancella e ricomincia") { _, _ ->
                 miniature.clear(); Stato.nuovo(this); disegna()
                 // Il titolo si detta subito; in alternativa si scrive nella casella.
-                if (Stato.pronto) Stato.parla?.invoke("Come si chiama il rilievo?") else if (!Stato.ascolto) conMicrofono { avviaAscolto() }
+                if (Stato.pronto) Stato.parla?.invoke(Comandi.CHIEDI_TITOLO) else accendi()
             }.setNegativeButton("Chiudi", null).show()
     }
 

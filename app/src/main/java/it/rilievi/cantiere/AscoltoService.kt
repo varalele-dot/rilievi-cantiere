@@ -34,6 +34,7 @@ class AscoltoService : Service() {
     private val principale = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ttsPronto = false
+    private var daDire: String? = null
     private var bip: ToneGenerator? = null
     private var sveglia: PowerManager.WakeLock? = null
     private var ciclo: Thread? = null
@@ -67,6 +68,8 @@ class AscoltoService : Service() {
                 val l = tts?.setLanguage(Locale.ITALY) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 tts?.setSpeechRate(1.5f)
                 ttsPronto = l >= TextToSpeech.LANG_AVAILABLE
+                val s = daDire; daDire = null
+                if (ttsPronto && s != null && attivo) parla(s)
             }
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -86,7 +89,8 @@ class AscoltoService : Service() {
 
     /** Mentre l'app parla il microfono viene ignorato, altrimenti sentirebbe se stessa. */
     private fun parla(s: String) {
-        if (!ttsPronto) return
+        // Appena avviata, la voce può metterci un attimo: la frase si dice appena è pronta.
+        if (!ttsPronto) { daDire = s; return }
         muto = true
         if (tts?.speak(Numeri.perVoce(s).replace("Trim-L", "Trimmel"), TextToSpeech.QUEUE_FLUSH, null, "r") != TextToSpeech.SUCCESS) muto = false
     }
@@ -143,7 +147,7 @@ class AscoltoService : Service() {
     private fun pronto() {
         Stato.pronto = true
         if (Stato.dettatura != null) { mostra("Ti ascolto"); return }
-        val s = if (Stato.comandi.libero == Comandi.Libero.TITOLO) "Come si chiama il rilievo?" else "Ti ascolto"
+        val s = Stato.comandi.domanda() ?: "Ti ascolto"
         mostra(s); parla(s)
     }
 
@@ -159,12 +163,12 @@ class AscoltoService : Service() {
         if (esiti.all { it.bip }) bip?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
         else parla(if (esiti.any { it.fine || it.foto || it.schizzo }) Stato.messaggio else esiti.filterNot { it.bip }.joinToString(". ") { it.risposta })
         // Lascia il tempo di pronunciare la conferma prima di chiudere.
-        if (esiti.any { it.fine }) { attivo = false; principale.postDelayed({ stopSelf() }, 5000) }
+        if (esiti.any { it.fine }) { attivo = false; Stato.pronto = false; Stato.inChiusura = true; principale.postDelayed({ stopSelf() }, 5000) }
     }
 
     override fun onDestroy() {
         attivo = false
-        Stato.ascolto = false; Stato.pronto = false; Stato.parla = null
+        Stato.ascolto = false; Stato.pronto = false; Stato.inChiusura = false; Stato.parla = null
         tts?.shutdown()
         bip?.release()
         sveglia?.let { if (it.isHeld) it.release() }

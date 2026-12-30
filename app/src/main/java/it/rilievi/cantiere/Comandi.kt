@@ -53,6 +53,17 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
     /** La prossima frase sarà il titolo del rilievo. */
     fun chiediTitolo() { attesa = null; libero = Libero.TITOLO }
 
+    /** Finché il rilievo è vuoto l'app fa le domande iniziali: prima il nome, poi il piano. Null se non c'è niente da chiedere. */
+    fun domanda(): String? {
+        if (libero == Libero.TITOLO) return CHIEDI_TITOLO
+        if (libero != null || rilievo.stanze.isNotEmpty() || rilievo.piano.isNotEmpty()) return null
+        if (rilievo.titolo.isEmpty()) { chiediTitolo(); return CHIEDI_TITOLO }
+        return chiediPiano()
+    }
+
+    /** Da qui basta dire "primo" o "terra". */
+    private fun chiediPiano(): String { attesa = Attesa(null, "piano"); return CHIEDI_PIANO }
+
     /** Restituisce una risposta per ogni comando riconosciuto. Le frasi che non sono comandi vengono ignorate. */
     fun esegui(frase: String, voce: Boolean = true): List<Esito> {
         if (libero != null) return detta(frase.trim())
@@ -152,9 +163,9 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
         when (libero) {
             Libero.TITOLO -> {
                 libero = null
-                if (pulita.lowercase() in setOf("annulla", "stop")) return listOf(Esito("Nessun titolo"))
+                if (pulita.lowercase() in setOf("annulla", "stop")) return listOf(Esito("Nessun nome. ${chiediPiano()}"))
                 modifica { rilievo.titolo = Rilievo.maiuscola(pulita) }
-                return listOf(Esito("Titolo: ${rilievo.titolo}. Ora di' il piano"))
+                return listOf(Esito("${rilievo.titolo}. ${chiediPiano()}"))
             }
             Libero.NOME_NOTA -> {
                 if (pulita.lowercase() in setOf("annulla", "stop", "fine nota")) { scarta(); return listOf(Esito("Nota annullata")) }
@@ -286,6 +297,8 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
         if (t.isEmpty()) return null
         if (a.tipo == null) {
             if ("[unk]" in t) return Esito("Non ho capito il nome. Ripeti", false)
+            // Una parola qualsiasi non è un piano: si continua ad aspettare.
+            if (a.nome == "piano" && t[0] !in PIANI && t[0] !in ORDINALI && !numerica(t[0])) return Esito("Non ho capito il piano. Ripeti", false)
             attesa = null
             return uno(listOf(a.nome) + t)
         }
@@ -456,6 +469,9 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
     }
 
     companion object {
+        const val CHIEDI_TITOLO = "Come si chiama il rilievo?"
+        const val CHIEDI_PIANO = "Che piano?"
+        private val PIANI = setOf("terra", "interrato", "seminterrato", "rialzato", "mansarda", "sottotetto")
         private val TRIM = setOf("trim", "trimmer", "rimmel", "kimmel", "trimmel", "trimel", "trimmellino", "trim-l", "triml")
         val MATERIALI = listOf("cotto", "calcestruzzo", "cartongesso", "legno")
         private val SPALLE = setOf("spalla", "spalle", "testata", "testate")

@@ -15,8 +15,8 @@ android {
         applicationId = "it.rilievi.cantiere"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.3"
+        versionCode = 6
+        versionName = "1.4"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + (if (project.hasProperty("simulatore")) listOf("x86_64") else emptyList()) }
     }
     // Firma fissa, così una versione nuova si installa sopra la vecchia senza perdere i dati.
