@@ -1,0 +1,38 @@
+name: Prove vocali
+on:
+  push:
+    branches: [prova]
+jobs:
+  voce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Prepara
+        run: |
+          for m in vosk-model-small-it-0.22 vosk-model-spk-0.4; do curl -sLO https://alphacephei.com/vosk/models/$m.zip; unzip -q $m.zip; done
+          M=https://repo1.maven.org/maven2; curl -sLO $M/com/alphacephei/vosk/0.3.45/vosk-0.3.45.jar; curl -sLO $M/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar; curl -sLO $M/org/json/json/20240303/json-20240303.jar
+          sudo apt-get install -y -qq sox >/dev/null 2>&1; pip install -q piper-tts requests 2>&1 | grep -v DEPREC | tail -2
+          mkdir -p voci; for v in riccardo/x_low/it_IT-riccardo-x_low paola/medium/it_IT-paola-medium; do for e in onnx onnx.json; do curl -sL -o voci/$(basename $v).$e https://huggingface.co/rhasspy/piper-voices/resolve/main/it/it_IT/$v.$e; done; done; ls -la voci
+          which kotlinc; P=app/src/main/java/it/rilievi/cantiere; kotlinc -nowarn -cp vosk-0.3.45.jar:jna-5.13.0.jar:json-20240303.jar $P/{Numeri,Rilievo,Comandi,Orecchio}.kt prove/*.kt -include-runtime -d voce.jar
+      - name: Sintesi
+        run: |
+          python3 - <<'P'
+          import subprocess,glob,os,re
+          fr=set()
+          for l in open("prove/copione.txt"):
+              for p in l.split("|"):
+                  p=p.strip()
+                  if p and not re.fullmatch(r"[\d.]+",p): fr.add(p)
+          for v in glob.glob("voci/*.onnx"):
+              n=os.path.basename(v)[:-5]; os.makedirs("frasi/"+n,exist_ok=True)
+              for f in sorted(fr):
+                  o=f"frasi/{n}/{f.replace(' ','_')}"
+                  subprocess.run(["python3","-m","piper","-m",v,"-f","t.wav","--",f+"."],check=True,capture_output=True)
+                  subprocess.run(f"sox t.wav -r 16000 -c 1 -b 16 {o}.wav gain -n -6 pad 0.15 0.15",shell=True,check=True)
+                  d=float(subprocess.check_output(["soxi","-D",o+".wav"]))
+                  subprocess.run(f"sox -n -r 16000 -c 1 -b 16 r.wav synth {d} brownnoise vol 0.25 synth {d} sine mix 90 synth {d} sine mix 7400 gain -n -18 && sox -m -v 1 {o}.wav -v 1 r.wav {o}_rumore.wav",shell=True,check=True)
+          P
+      - name: Comandi
+        run: java -Dstdout.encoding=UTF-8 -cp voce.jar:vosk-0.3.45.jar:jna-5.13.0.jar:json-20240303.jar VoceKt comandi

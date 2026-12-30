@@ -1,0 +1,30 @@
+piano primo
+stanza cucina
+parete | 1.5 | tre e venti | 1.5 | due e settanta
+parete | 1.2 | tre | 0.7 | venti | 1.5 | due | 0.7 | e settanta
+parete in cotto | 1.2 | quattro e dieci | 1.2 | tre
+parete in calcestruzzo quattro per tre
+parete in beton cinque e venti per tre
+parete in cartongesso quattro per due e cinquanta
+finestra | 1.2 | uno e venti per uno e quaranta
+porta zero ottanta per due e dieci
+pareti | 1.2 | tre metri | 1.2 | due | 1.2 | quattro e quindici | 1.2 | altezza due e settanta
+spalle | 1.2 | zero trenta | 1.2 | zero venticinque | 1.2 | stop
+paraspigoli | 1.2 | due e settanta | 1.2 | uno e venti | 1.2 | stop
+tagli svedesi | 1.2 | tre e dieci | 1.2 | quattro | 1.2 | stop
+zoccolini | 1.2 | tre e dieci | 1.2 | quattro | 1.2 | stop
+trimmel | 1.2 | due e settanta | 1.2 | uno e venti | 1.2 | stop
+trimmellino | 1.2 | due e settanta | 1.2 | stop
+trim elle | 1.2 | tre metri | 1.2 | stop
+soffitto in cemento armato quattro per tre
+controsoffitto quattro per tre
+detrazione controsoffitto uno per uno
+parete a triangolo quattro per due e cinquanta
+ottanta centimetri
+aggiungi foto
+aggiungi schizzo
+aggiungi nota | 1.5 | nota finestre | 1.5 | ci sono due ante da sostituire | 1.5 | fine nota
+annulla
+primo piano
+leggi stanza
+fine rilievo
