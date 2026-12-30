@@ -19,16 +19,30 @@ import java.util.Locale
 object Stato {
     val comandi = Comandi()
     var ascolto = false
-    var messaggio = "Premi Avvia rilievo"
+    var messaggio = "Premi Avvia"
     var sentito = ""
     var ultimoFile: Uri? = null
     var aggiorna: (() -> Unit)? = null
     /** Impostate dalla schermata solo quando è visibile: Android non lascia aprire altre app a schermo spento. */
     var apriFotocamera: (() -> Unit)? = null
     var apriWhatsapp: (() -> Unit)? = null
+    var apriSchizzo: (() -> Unit)? = null
+    /** Se impostata, riceve lei tutto quello che si sente: serve alla taratura e ai testi degli schizzi. */
+    @Volatile var dettatura: ((Orecchio.Frase) -> Unit)? = null
+    /** Fa parlare l'app, se l'ascolto è attivo. */
+    var parla: ((String) -> Unit)? = null
+    /** Il microfono sta già ascoltando davvero. */
+    var pronto = false
+    val custode = Custode(null)
     private var caricato = false
 
     fun pref(c: Context) = c.getSharedPreferences("rilievi", Context.MODE_PRIVATE)
+    fun soloMiaVoce(c: Context) = custode.profilo != null && pref(c).getBoolean("soloMiaVoce", true)
+    fun salvaTimbro(c: Context, v: FloatArray?) {
+        custode.profilo = v
+        pref(c).edit().apply { if (v == null) remove("timbro") else putString("timbro", v.joinToString(";")).putBoolean("soloMiaVoce", true) }.apply()
+    }
+
     fun cartellaFoto(c: Context) = File(c.filesDir, "foto").apply { mkdirs() }
     private fun impronta() = comandi.rilievo.salva().hashCode().toString()
 
@@ -41,6 +55,7 @@ object Stato {
         if (caricato) return
         caricato = true
         ultimoFile = pref(c).getString("ultimoFile", null)?.let { Uri.parse(it) }
+        custode.profilo = try { pref(c).getString("timbro", null)?.split(';')?.map { it.toFloat() }?.toFloatArray() } catch (e: NumberFormatException) { null }
         val f = file(c)
         if (f.exists()) try { comandi.rilievo = Rilievo.carica(f.readText()) }
         catch (e: Exception) { f.copyTo(File(c.filesDir, "rilievo-danneggiato.txt"), true) }
@@ -55,13 +70,17 @@ object Stato {
 
     fun esegui(c: Context, frase: String, voce: Boolean): List<Comandi.Esito> {
         val esiti = comandi.esegui(frase, voce)
-        if (esiti.isNotEmpty() || comandi.inNota || comandi.inAttesa) sentito = frase
+        if (esiti.isNotEmpty() || comandi.libero != null || comandi.inAttesa) sentito = frase.replace("para spigoli", "paraspigoli")
         if (esiti.isNotEmpty()) {
             salva(c)
             messaggio = esiti.joinToString(". ") { it.risposta }
             if (esiti.any { it.foto }) {
                 val apri = apriFotocamera
                 if (apri != null) apri() else messaggio = "Accendi lo schermo e apri l'app per fare la foto"
+            }
+            if (esiti.any { it.schizzo }) {
+                val apri = apriSchizzo
+                if (apri != null) apri() else messaggio = "Accendi lo schermo e apri l'app per disegnare"
             }
             if (esiti.any { it.fine }) {
                 val prima = ultimoFile
@@ -75,7 +94,10 @@ object Stato {
 
     fun esporta(c: Context): String {
         if (comandi.rilievo.stanze.isEmpty()) return "Il rilievo è vuoto"
-        val nome = "Rilievo " + SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.ITALY).format(Date()) + ".xlsx"
+        // Con il titolo: "Casa Rossi 30-12.xlsx". Se esiste già, il telefono aggiunge (1).
+        val titolo = comandi.rilievo.titolo.map { if (it in "\\/:*?\"<>|" || it < ' ') ' ' else it }.joinToString("").trim().take(80)
+        val nome = (if (titolo.isEmpty()) "Rilievo " + SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ITALY).format(Date())
+            else titolo + SimpleDateFormat(" dd-MM", Locale.ITALY).format(Date())) + ".xlsx"
         return try {
             val uri = c.contentResolver.insert(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, nome)
@@ -90,9 +112,9 @@ object Stato {
     }
 
     fun nuovo(c: Context) {
-        comandi.nuovoRilievo()
+        comandi.nuovoRilievo(); comandi.chiediTitolo()
         cartellaFoto(c).listFiles()?.forEach { it.delete() }
-        ultimoFile = null; sentito = ""; messaggio = "Premi Avvia rilievo"
+        ultimoFile = null; sentito = ""; messaggio = "Come si chiama il rilievo?"
         pref(c).edit().remove("ultimoFile").remove("esportato").apply()
         salva(c)
     }

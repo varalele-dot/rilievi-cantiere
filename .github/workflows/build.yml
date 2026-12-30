@@ -1,7 +1,7 @@
 name: Crea APK
 on:
   push:
-    branches: [main, prova]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,4 +17,4 @@ jobs:
       - name: Pubblica il link di download
         if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "v${{ github.run_number }}" rilievi-cantiere.apk --title "Rilievi cantiere $(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" --notes "Scarica rilievi-cantiere.apk e aprilo sul telefono."
+        run: gh release create "v${{ github.run_number }}" rilievi-cantiere.apk Istruzioni-Rilievi-cantiere.pdf --title "Rilievi cantiere $(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" --notes "Scarica rilievi-cantiere.apk e aprilo sul telefono."

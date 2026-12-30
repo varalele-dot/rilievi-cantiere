@@ -22,11 +22,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import org.json.JSONArray
-import org.json.JSONObject
 import org.vosk.Model
-import org.vosk.Recognizer
+import org.vosk.SpeakerModel
 import org.vosk.android.StorageService
+import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
 
@@ -41,7 +40,6 @@ class AscoltoService : Service() {
     private var avviato = false
     @Volatile private var attivo = false
     @Volatile private var muto = false
-    private val inNota get() = Stato.comandi.inNota
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -60,6 +58,7 @@ class AscoltoService : Service() {
         sveglia = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rilievi:ascolto")
         sveglia?.acquire(10 * 60 * 60 * 1000L)
         Stato.carica(this)
+        Stato.parla = { parla(it) }
         mostra("Preparo il riconoscimento vocale…")
 
         bip = try { ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: RuntimeException) { null }
@@ -89,63 +88,83 @@ class AscoltoService : Service() {
     private fun parla(s: String) {
         if (!ttsPronto) return
         muto = true
-        if (tts?.speak(Numeri.perVoce(s), TextToSpeech.QUEUE_FLUSH, null, "r") != TextToSpeech.SUCCESS) muto = false
+        if (tts?.speak(Numeri.perVoce(s).replace("Trim-L", "Trimmel"), TextToSpeech.QUEUE_FLUSH, null, "r") != TextToSpeech.SUCCESS) muto = false
     }
+
+    /** Il modello del timbro sta nell'app compresso: la prima volta si copia in memoria. */
+    private fun modelloTimbro(): SpeakerModel? = try {
+        val d = File(filesDir, "model-spk"); val fatto = File(d, "fatto")
+        if (!fatto.exists()) {
+            d.mkdirs()
+            for (n in assets.list("model-spk").orEmpty()) assets.open("model-spk/$n").use { i -> File(d, n).outputStream().use { i.copyTo(it) } }
+            fatto.writeText("ok")
+        }
+        SpeakerModel(d.path)
+    } catch (e: Exception) { null }
 
     @SuppressLint("MissingPermission")
     private fun ascolta(modello: Model) {
         val hz = 16000
         var mic: AudioRecord? = null
-        var comandi: Recognizer? = null
-        var libero: Recognizer? = null
+        var timbro: SpeakerModel? = null
+        var orecchio: Orecchio? = null
         var filtro: NoiseSuppressor? = null
         var eco: AcousticEchoCanceler? = null
         try {
-            val parole = JSONArray(Comandi.vocabolario + "[unk]").toString()
-            comandi = Recognizer(modello, hz.toFloat(), parole)
-            libero = Recognizer(modello, hz.toFloat())
+            timbro = modelloTimbro()
+            orecchio = Orecchio(modello, timbro, hz)
             val min = AudioRecord.getMinBufferSize(hz, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, hz, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, maxOf(min, hz))
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(min, hz * 2))
             check(mic.state == AudioRecord.STATE_INITIALIZED) { "microfono non disponibile" }
             if (NoiseSuppressor.isAvailable()) filtro = NoiseSuppressor.create(mic.audioSessionId)?.also { it.enabled = true }
             if (AcousticEchoCanceler.isAvailable()) eco = AcousticEchoCanceler.create(mic.audioSessionId)?.also { it.enabled = true }
             mic.startRecording()
-            principale.post { if (attivo) { mostra("Ti ascolto"); parla("Ti ascolto") } }
+            principale.post { if (attivo) pronto() }
             val buf = ShortArray(hz / 10)
             var eraMuto = false
-            var eraNota = inNota
             while (attivo) {
                 val n = mic.read(buf, 0, buf.size)
                 check(n >= 0) { "errore del microfono" }
-                if (muto) { eraMuto = true; continue }
-                val nota = inNota
-                val r = if (nota) libero else comandi
-                if (eraMuto || eraNota != nota) { r.reset(); eraMuto = false; eraNota = nota }
-                if (n > 0 && r.acceptWaveForm(buf, n)) {
-                    val testo = JSONObject(r.result).optString("text").trim()
-                    if (testo.isNotEmpty()) principale.post { if (attivo) sentita(testo) }
-                }
+                val frasi = if (muto) { if (eraMuto) emptyList() else { eraMuto = true; orecchio.azzera() } }
+                    else {
+                        val prima = if (eraMuto) { eraMuto = false; orecchio.azzera() } else emptyList()
+                        prima + orecchio.senti(buf, n, Stato.comandi.libero != null || Stato.dettatura != null)
+                    }
+                for (f in frasi) principale.post { if (attivo) sentita(f) }
             }
         } catch (e: Exception) {
             principale.post { mostra("Ascolto interrotto: ${e.message}"); stopSelf() }
         } finally {
-            filtro?.release(); eco?.release(); mic?.release(); comandi?.close(); libero?.close(); modello.close()
+            filtro?.release(); eco?.release(); mic?.release(); orecchio?.close(); timbro?.close(); modello.close()
         }
     }
 
-    private fun sentita(testo: String) {
-        val esiti = Stato.esegui(this, testo, true)
+    private fun pronto() {
+        Stato.pronto = true
+        if (Stato.dettatura != null) { mostra("Ti ascolto"); return }
+        val s = if (Stato.comandi.libero == Comandi.Libero.TITOLO) "Come si chiama il rilievo?" else "Ti ascolto"
+        mostra(s); parla(s)
+    }
+
+    private fun sentita(f: Orecchio.Frase) {
+        Stato.dettatura?.let { it(f); return }
+        if (Stato.soloMiaVoce(this) && !Stato.custode.riconosce(f)) {
+            Stato.sentito = "un'altra voce, ignorata"; Stato.aggiorna?.invoke()
+            return
+        }
+        val esiti = Stato.esegui(this, f.testo, true)
         if (esiti.isEmpty()) return
-        // In attesa delle misure basta un segnale breve: il microfono resta aperto.
-        if (esiti.last().bip) bip?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) else parla(Stato.messaggio)
+        // Mentre detti le misure basta un segnale breve: il microfono resta aperto.
+        if (esiti.all { it.bip }) bip?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        else parla(if (esiti.any { it.fine || it.foto || it.schizzo }) Stato.messaggio else esiti.filterNot { it.bip }.joinToString(". ") { it.risposta })
         // Lascia il tempo di pronunciare la conferma prima di chiudere.
         if (esiti.any { it.fine }) { attivo = false; principale.postDelayed({ stopSelf() }, 5000) }
     }
 
     override fun onDestroy() {
         attivo = false
-        Stato.ascolto = false
+        Stato.ascolto = false; Stato.pronto = false; Stato.parla = null
         tts?.shutdown()
         bip?.release()
         sveglia?.let { if (it.isHeld) it.release() }

@@ -15,9 +15,9 @@ android {
         applicationId = "it.rilievi.cantiere"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 5
+        versionName = "1.3"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + (if (project.hasProperty("simulatore")) listOf("x86_64") else emptyList()) }
     }
     // Firma fissa, così una versione nuova si installa sopra la vecchia senza perdere i dati.
     signingConfigs {
@@ -40,12 +40,15 @@ dependencies {
 val scaricaModello by tasks.registering {
     outputs.dir(assetModello)
     doLast {
-        val zip = File(temporaryDir, "modello.zip")
-        URI("https://alphacephei.com/vosk/models/$modello.zip").toURL().openStream().use { i -> zip.outputStream().use { i.copyTo(it) } }
         val base = assetModello.get().asFile
         base.deleteRecursively()
-        copy { from(zipTree(zip)); into(base) }
-        File(base, modello).renameTo(File(base, "model-it"))
+        // Il secondo modello riconosce il timbro della voce.
+        for ((nome, cartella) in listOf(modello to "model-it", "vosk-model-spk-0.4" to "model-spk")) {
+            val zip = File(temporaryDir, "$nome.zip")
+            URI("https://alphacephei.com/vosk/models/$nome.zip").toURL().openStream().use { i -> zip.outputStream().use { i.copyTo(it) } }
+            copy { from(zipTree(zip)); into(base) }
+            check(File(base, nome).renameTo(File(base, cartella))) { "modello $nome non trovato" }
+        }
         File(base, "model-it/uuid").writeText(modello)
     }
 }

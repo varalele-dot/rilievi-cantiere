@@ -13,9 +13,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +20,7 @@ import android.provider.MediaStore
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -57,11 +55,7 @@ class MainActivity : Activity() {
         Stato.carica(this)
         piano = testo("", 15f, false, grigio)
         stanza = testo("", 28f, true, scuro).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        val testata = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(colonna(piano, stanza), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(tasto("Altro", null, CHIARO, 46) { altro() }.apply { setPadding(dp(18), 0, dp(18), dp(4)) }, LinearLayout.LayoutParams(-2, -2))
-        }
+        val testata = colonna(piano, stanza)
 
         elenco = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(4)) }
         scorri = ScrollView(this).apply { background = piastra("#E8EAEA", "#E8EAEA", "#A9AEB0", 12); addView(elenco); clipToOutline = true }
@@ -79,7 +73,9 @@ class MainActivity : Activity() {
             setPadding(dp(14), 0, dp(14), 0); textSize = 16f; setTextColor(scuro); setHintTextColor(Color.parseColor("#5A6164"))
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { v, _, _ ->
+            setOnEditorActionListener { v, _, e ->
+                // Le tastiere fisiche avvisano due volte, quando premi e quando lasci.
+                if ((e != null && e.action != KeyEvent.ACTION_DOWN) || v.text.isBlank()) return@setOnEditorActionListener true
                 val esiti = Stato.esegui(this@MainActivity, v.text.toString(), false)
                 if (esiti.isEmpty()) { Stato.messaggio = "Comando non riconosciuto"; disegna() }
                 else if (esiti.all { it.ok }) v.text = ""
@@ -89,19 +85,23 @@ class MainActivity : Activity() {
         }
 
         val sinistra = colonna(
-            tasto("Foto", icona(R.drawable.ic_foto), CHIARO, 72) {
+            tasto("Foto", icona(R.drawable.ic_foto), CHIARO, 66) {
                 if (Stato.comandi.rilievo.stanze.isEmpty()) { Stato.messaggio = "Prima dimmi la stanza"; disegna() } else scatta()
             },
-            tasto("Annulla", icona(R.drawable.ic_annulla), CHIARO, 72) {
-                if (Stato.comandi.inNota) { Stato.comandi.scartaNota(); Stato.messaggio = "Nota annullata"; disegna() }
+            tasto("Schizzo", icona(R.drawable.ic_schizzo), CHIARO, 66) {
+                if (Stato.comandi.rilievo.stanze.isEmpty()) { Stato.messaggio = "Prima dimmi la stanza"; disegna() } else schizza()
+            },
+            tasto("Annulla", icona(R.drawable.ic_annulla), CHIARO, 66) {
+                if (Stato.comandi.libero != null) { Stato.comandi.scarta(); Stato.messaggio = "Annullato"; disegna() }
                 else Stato.esegui(this@MainActivity, "annulla", false)
             })
         val destra = colonna(
-            tasto("Excel", iconaApp("com.microsoft.office.excel", R.drawable.ic_excel), CHIARO, 72) {
+            tasto("Excel", iconaApp("com.microsoft.office.excel", R.drawable.ic_excel), CHIARO, 66) {
                 Stato.messaggio = Stato.esporta(this@MainActivity); disegna()
             },
-            tasto("WhatsApp", iconaApp("com.whatsapp", R.drawable.ic_chat), VERDE, 72) { invia() })
-        listOf(sinistra, destra).forEach { (it.getChildAt(1).layoutParams as LinearLayout.LayoutParams).topMargin = dp(14) }
+            tasto("WhatsApp", iconaApp("com.whatsapp", R.drawable.ic_chat), VERDE, 66) { invia() },
+            tasto("Altro", icona(R.drawable.ic_altro), CHIARO, 66) { altro() })
+        listOf(sinistra, destra).forEach { c -> for (i in 1..2) (c.getChildAt(i).layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) }
         microfono = tasto("Avvia", icona(R.drawable.ic_microfono, 38), GIALLO, 124) {
             if (Stato.ascolto) { ferma(); Stato.messaggio = "Ascolto fermato. Le misure sono salvate"; disegna() } else chiediEAvvia()
         }.apply { setPadding(0, dp(24), 0, dp(26)); textSize = 17f }
@@ -126,11 +126,11 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        Stato.aggiorna = { disegna() }; Stato.apriFotocamera = { scatta() }; Stato.apriWhatsapp = { invia() }
+        Stato.aggiorna = { disegna() }; Stato.apriFotocamera = { scatta() }; Stato.apriWhatsapp = { invia() }; Stato.apriSchizzo = { schizza() }
         disegna()
     }
 
-    override fun onPause() { Stato.aggiorna = null; Stato.apriFotocamera = null; Stato.apriWhatsapp = null; super.onPause() }
+    override fun onPause() { Stato.aggiorna = null; Stato.apriFotocamera = null; Stato.apriWhatsapp = null; Stato.apriSchizzo = null; super.onPause() }
 
     private fun testo(s: String, dim: Float, grassetto: Boolean, colore: Int) = TextView(this).apply {
         text = s; textSize = dim; setTextColor(colore)
@@ -142,49 +142,82 @@ class MainActivity : Activity() {
         v.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
     }
 
-    /** Colori di un pulsante in rilievo: sopra, sotto, bordo inferiore, scritta. */
-    private class Tinta(val alto: String, val basso: String, val spessore: String, val scritta: String)
-
-    private fun piastra(alto: String, basso: String, bordo: String, raggio: Int) =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor(alto), Color.parseColor(basso))).apply {
-            cornerRadius = dp(raggio).toFloat(); setStroke(maxOf(1, dp(1)), Color.parseColor(bordo))
-        }
-
-    /** Pulsante con spessore visibile, che si abbassa quando lo premi. */
-    private fun tasto(s: String, disegno: Drawable?, t: Tinta, alto: Int, azione: () -> Unit) = Button(this).apply {
-        val raggio = if (alto > 100) alto / 2 else 12
-        val bordo = dp(if (alto > 100) 7 else 5)
-        fun faccia(sopra: Int, sotto: Int) = LayerDrawable(arrayOf<Drawable>(
-            piastra(t.spessore, t.spessore, t.spessore, raggio), piastra(t.alto, t.basso, t.spessore, raggio))).apply {
-            setLayerInset(0, 0, sopra, 0, 0); setLayerInset(1, 0, sopra, 0, sotto)
-        }
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), faccia(bordo - dp(1), dp(1)))
-            addState(intArrayOf(), faccia(0, bordo))
-        }
-        stateListAnimator = null
-        text = s; isAllCaps = false; textSize = 15f; setTextColor(Color.parseColor(t.scritta)); setTypeface(typeface, Typeface.BOLD)
-        minHeight = dp(alto); minimumHeight = dp(alto); minWidth = 0; minimumWidth = 0; maxLines = 1
-        setPadding(0, dp(if (disegno == null) 0 else 9), 0, dp(if (disegno == null) 5 else 11))
-        if (disegno != null) { setCompoundDrawables(null, disegno, null, null); compoundDrawablePadding = dp(2) }
-        setOnClickListener { azione() }
-    }
-
-    private fun icona(id: Int, lato: Int = 28): Drawable? = getDrawable(id)?.apply { setBounds(0, 0, dp(lato), dp(lato)) }
+    private val stile by lazy { Stile(this) }
+    private fun piastra(alto: String, basso: String, bordo: String, raggio: Int) = stile.piastra(alto, basso, bordo, raggio)
+    private fun tasto(s: String, disegno: Drawable?, t: Stile.Tinta, alto: Int, azione: () -> Unit) = stile.tasto(s, disegno, t, alto, azione)
+    private fun icona(id: Int, lato: Int = 26) = stile.icona(id, lato)
 
     /** L'icona vera dell'app installata sul telefono; se manca, una generica. */
     private fun iconaApp(pacchetto: String, riserva: Int): Drawable? =
-        try { packageManager.getApplicationIcon(pacchetto).apply { setBounds(0, 0, dp(28), dp(28)) } }
+        try { packageManager.getApplicationIcon(pacchetto).apply { setBounds(0, 0, dp(26), dp(26)) } }
         catch (e: PackageManager.NameNotFoundException) { icona(riserva) }
 
     private fun altro() {
-        AlertDialog.Builder(this).setItems(arrayOf("Nuovo rilievo", "Condividi l'Excel", "Il mio numero WhatsApp")) { _, i ->
-            when (i) {
-                0 -> nuovo()
-                1 -> if (Stato.ultimoFile != null) condividi() else { Stato.messaggio = "Prima crea l'Excel"; disegna() }
-                else -> chiediNumero(false)
+        val timbro = Stato.custode.profilo != null
+        val voci = mutableListOf<Pair<String, () -> Unit>>(
+            "Nuovo rilievo" to { nuovo() },
+            "Condividi l'Excel" to { if (Stato.ultimoFile != null) condividi() else { Stato.messaggio = "Prima crea l'Excel"; disegna() } },
+            "Il mio numero WhatsApp" to { chiediNumero(false) },
+            (if (timbro) "Rifai la taratura della voce" else "Impara la mia voce") to { conMicrofono { tara() } })
+        if (timbro) voci.add((if (Stato.soloMiaVoce(this)) "Ascolta tutte le voci" else "Ascolta solo la mia voce") to {
+            val solo = !Stato.soloMiaVoce(this)
+            Stato.pref(this).edit().putBoolean("soloMiaVoce", solo).apply()
+            Stato.messaggio = if (solo) "Ascolto solo la tua voce" else "Ascolto tutte le voci"; disegna()
+        })
+        AlertDialog.Builder(this).setItems(voci.map { it.first }.toTypedArray()) { _, i -> voci[i].second() }.show()
+    }
+
+    /** Al primo avvio propone di imparare la voce di chi usa l'app. */
+    private fun proponiTaratura(poi: () -> Unit) {
+        if (Stato.custode.profilo != null || Stato.pref(this).getBoolean("taraturaProposta", false)) { poi(); return }
+        Stato.pref(this).edit().putBoolean("taraturaProposta", true).apply()
+        AlertDialog.Builder(this).setTitle("Imparo la tua voce")
+            .setMessage("Leggi ad alta voce ${FRASI.size} frasi, ci vuole meno di un minuto. Dopo, l'app ignorerà gran parte delle altre voci. Fallo in un posto tranquillo.")
+            .setCancelable(false)
+            .setPositiveButton("Inizia") { _, _ -> tara() }
+            .setNegativeButton("Più tardi") { _, _ -> poi() }.show()
+    }
+
+    private fun tara() {
+        val frase = testo("", 21f, true, scuro); val stato = testo("", 15f, false, grigio).apply { setPadding(0, dp(12), 0, 0) }
+        val raccolti = mutableListOf<FloatArray>(); var n = 0; var parole = 0; var aperto = true
+        val corpo = colonna(frase, stato).apply { setPadding(dp(22), dp(14), dp(22), dp(4)) }
+        val d = AlertDialog.Builder(this).setTitle("Leggi ad alta voce").setView(corpo).setCancelable(false)
+            .setNegativeButton("Interrompi", null).create()
+        fun mostra() { frase.text = FRASI[n]; d.setTitle("Frase ${n + 1} di ${FRASI.size}") }
+        fun aggiornaStato() {
+            if (!aperto) return
+            stato.text = if (!Stato.ascolto) "Il microfono si è fermato: interrompi e riprova" else if (Stato.pronto) "Ti ascolto…" else "Preparo il microfono, aspetta un attimo…"
+            stato.postDelayed({ aggiornaStato() }, 400)
+        }
+        mostra()
+        d.setOnDismissListener {
+            aperto = false; Stato.dettatura = null
+            if (n < FRASI.size) { Stato.messaggio = "Taratura interrotta. La trovi in Altro"; disegna() }
+        }
+        Stato.dettatura = { f ->
+            if (f.timbro != null && f.quadri >= 100) raccolti.add(f.timbro)
+            parole += f.testo.split(' ').size
+            // Si va avanti quando è stata letta più di metà della frase.
+            if (parole >= FRASI[n].split(' ').size * 0.6) {
+                parole = 0; n++
+                if (n < FRASI.size) mostra()
+                else {
+                    val buona = raccolti.size >= 4
+                    if (buona) Stato.salvaTimbro(this, Timbro.media(raccolti))
+                    d.dismiss()
+                    Stato.messaggio = if (buona) "Ho imparato la tua voce" else "Ho sentito troppo poco. Rifai la taratura da Altro"
+                    Stato.parla?.invoke(Stato.messaggio); disegna()
+                }
             }
-        }.show()
+        }
+        if (!Stato.ascolto) avviaAscolto()
+        d.show(); aggiornaStato()
+    }
+
+    private fun schizza() {
+        val i = Stato.comandi.rilievo.stanze.size - 1
+        if (i >= 0) startActivity(Intent(this, SchizzoActivity::class.java).putExtra("stanza", i))
     }
 
     private fun riga(nome: String, valore: String, figlia: Boolean, azione: () -> Unit) = LinearLayout(this).apply {
@@ -192,18 +225,21 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(44)
         setPadding(dp(if (figlia) 18 else 0), dp(8), 0, dp(8))
         addView(testo(nome, 17f, false, colore), LinearLayout.LayoutParams(0, -2, 1f))
-        if (valore.isNotEmpty()) addView(testo(valore, 17f, true, colore), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+        if (valore.isNotEmpty()) addView(testo(valore, 17f, true, colore).apply { gravity = Gravity.END }, (if (valore.length > 24) LinearLayout.LayoutParams(0, -2, 1.4f) else LinearLayout.LayoutParams(-2, -2)).apply { leftMargin = dp(10) })
         setOnClickListener { azione() }
     }
 
     private fun disegna() {
         val c = Stato.comandi
         val ora = c.rilievo.stanze.lastOrNull()
-        piano.text = ora?.piano?.ifEmpty { "Rilievo in corso" } ?: c.rilievo.piano.ifEmpty { "Nuovo rilievo" }
-        stanza.text = ora?.nome ?: "Rilievi cantiere"
+        piano.text = listOf(if (ora != null) c.rilievo.titolo else "", ora?.piano ?: c.rilievo.piano).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { if (ora == null) "Nuovo rilievo" else "Rilievo in corso" }
+        stanza.text = ora?.nome ?: c.rilievo.titolo.ifEmpty { "Rilievi cantiere" }
         val (scritta, tinta) = when {
-            c.inNota -> "Scrivo la nota" to "#FFD34D"
-            c.inAttesa -> "Aspetto che completi il comando" to "#FFD34D"
+            c.libero == Comandi.Libero.TITOLO -> "Di' il titolo del rilievo" to "#FFD34D"
+            c.libero == Comandi.Libero.NOME_NOTA -> "Di' il titolo della nota" to "#FFD34D"
+            c.libero != null -> "Scrivo la nota: chiudi con fine nota" to "#FFD34D"
+            c.inElenco -> "Detta le misure: chiudi con stop" to "#FFD34D"
+            c.inAttesa -> "Aspetto le misure" to "#FFD34D"
             Stato.ascolto -> "In ascolto" to "#7FE0A3"
             else -> "Microfono spento" to "#C9CECF"
         }
@@ -220,26 +256,29 @@ class MainActivity : Activity() {
             var pareti = 0; var soffitti = 0
             s.voci.forEachIndexed { i, v ->
                 divisore()
-                if (v.tipo == Tipo.FOTO) {
+                if (v.tipo == Tipo.FOTO || v.tipo == Tipo.SCHIZZO) {
                     val mini = miniature.getOrPut(v.nome) {
-                        BitmapFactory.decodeFile(File(Stato.cartellaFoto(this), v.nome).path, BitmapFactory.Options().apply { inSampleSize = 8 })
+                        BitmapFactory.decodeFile(File(Stato.cartellaFoto(this), v.nome).path, BitmapFactory.Options().apply { inSampleSize = if (v.tipo == Tipo.FOTO) 8 else 4 })
                     }
                     elenco.addView(ImageView(this).apply {
-                        setImageBitmap(mini); contentDescription = "Foto"; scaleType = ImageView.ScaleType.FIT_START
+                        setImageBitmap(mini); contentDescription = v.etichetta(); scaleType = ImageView.ScaleType.FIT_START
                         setPadding(0, dp(8), 0, dp(8)); setOnClickListener { mostraFoto(s, i, v) }
                     }, LinearLayout.LayoutParams(-1, dp(120)))
                     return@forEachIndexed
                 }
                 val figlia = v.tipo == Tipo.DETRAZIONE || v.tipo == Tipo.DETRAZIONE_SOFFITTO
                 val nome = when {
+                    v.tipo == Tipo.PARETI -> v.etichetta().replaceFirst("Pareti", "Pareti ${++pareti}")
                     v.tipo.parete -> v.etichetta().replaceFirst("Parete", "Parete ${++pareti}")
                     v.tipo.soffitto -> v.etichetta().replaceFirst("Soffitto", "Soffitto ${++soffitti}")
                     v.tipo == Tipo.DETRAZIONE && v.nome.isNotEmpty() -> Rilievo.maiuscola(v.nome)
                     v.tipo == Tipo.NOTA -> v.parlato()
+                    v.tipo.elenco || v.tipo == Tipo.PARETI -> v.etichetta()
                     else -> v.etichetta()
                 }
                 val valore = when (v.tipo) {
                     Tipo.NOTA -> ""
+                    Tipo.PARETI, Tipo.PARASPIGOLI, Tipo.TAGLI, Tipo.ZOCCOLINI, Tipo.TRIM -> v.testo().replace('.', ',').replace("+", " + ").replace("*", " × ")
                     Tipo.SPALLA -> v.parlato().removePrefix("Spalla ")
                     else -> v.valori.joinToString(" × ") { Rilievo.virgola(it) }
                 }
@@ -252,15 +291,24 @@ class MainActivity : Activity() {
     /** Tocca una misura per correggerla o eliminarla. */
     private fun correggi(s: Stanza, i: Int, v: Voce) {
         val campo = EditText(this).apply {
-            setText(if (v.tipo == Tipo.NOTA) v.nome else v.valori.joinToString(" per ") { Rilievo.virgola(it) })
+            setText(when {
+                v.tipo == Tipo.NOTA -> if (v.titolo.isEmpty()) v.nome else "${v.titolo}: ${v.nome}"
+                v.tipo == Tipo.PARETI -> v.valori.dropLast(1).joinToString(" + ") { Rilievo.virgola(it) } + " altezza " + Rilievo.virgola(v.valori.last())
+                v.tipo.elenco -> v.valori.joinToString(" + ") { Rilievo.virgola(it) }
+                else -> v.valori.joinToString(" per ") { Rilievo.virgola(it) }
+            })
         }
         fun ancoraLi() = s in Stato.comandi.rilievo.stanze && s.voci.getOrNull(i) === v
         fun fatto(msg: String) { Stato.messaggio = msg; Stato.salva(this); disegna() }
         AlertDialog.Builder(this).setTitle(v.etichetta()).setView(campo)
             .setPositiveButton("Salva") { _, _ ->
                 val scritto = campo.text.toString().trim()
-                val nuova = if (v.tipo == Tipo.NOTA) v.copy(nome = scritto)
-                    else v.copy(valori = Numeri.misure(Numeri.tokens(scritto), "per") ?: emptyList())
+                val nuova = when {
+                    v.tipo == Tipo.NOTA -> if (v.titolo.isNotEmpty() && ':' in scritto) v.copy(titolo = scritto.substringBefore(':').trim(), nome = scritto.substringAfter(':').trim())
+                        else v.copy(nome = scritto)
+                    v.tipo == Tipo.PARETI || v.tipo.elenco -> v.copy(valori = Numeri.libere(Numeri.tokens(scritto).filterNot { it == "altezza" }) ?: emptyList())
+                    else -> v.copy(valori = Numeri.misure(Numeri.tokens(scritto), "per") ?: emptyList())
+                }
                 val errore = nuova.errore()
                 if (!ancoraLi()) fatto("Il rilievo è cambiato, riprova")
                 else if (errore != null) fatto("Non corretta. $errore")
@@ -274,9 +322,11 @@ class MainActivity : Activity() {
 
     private fun nuovo() {
         AlertDialog.Builder(this).setTitle("Nuovo rilievo")
-            .setMessage("Il rilievo attuale viene cancellato dall'app. I file Excel già creati restano.")
+            .setMessage("Poi ti chiedo il titolo. Il rilievo attuale viene cancellato dall'app. I file Excel già creati restano.")
             .setPositiveButton("Cancella e ricomincia") { _, _ ->
-                ferma(); miniature.clear(); Stato.nuovo(this); disegna()
+                miniature.clear(); Stato.nuovo(this); disegna()
+                // Il titolo si detta subito; in alternativa si scrive nella casella.
+                if (Stato.pronto) Stato.parla?.invoke("Come si chiama il rilievo?") else if (!Stato.ascolto) conMicrofono { avviaAscolto() }
             }.setNegativeButton("Chiudi", null).show()
     }
 
@@ -285,11 +335,11 @@ class MainActivity : Activity() {
         val vista = ImageView(this).apply {
             setImageBitmap(BitmapFactory.decodeFile(File(Stato.cartellaFoto(this@MainActivity), v.nome).path, o)); adjustViewBounds = true
         }
-        AlertDialog.Builder(this).setTitle("Foto, ${s.nome}").setView(vista)
+        AlertDialog.Builder(this).setTitle("${v.etichetta()}, ${s.nome}").setView(vista)
             .setNeutralButton("Elimina") { _, _ ->
                 if (s in Stato.comandi.rilievo.stanze && s.voci.getOrNull(i) === v) {
                     Stato.comandi.modifica { Stato.comandi.rilievo.elimina(s, i) }
-                    Stato.messaggio = "Foto eliminata"; Stato.salva(this); disegna()
+                    Stato.messaggio = "${v.etichetta()}: eliminato"; Stato.salva(this); disegna()
                 }
             }.setNegativeButton("Chiudi", null).show()
     }
@@ -374,23 +424,37 @@ class MainActivity : Activity() {
 
     private fun ferma() { stopService(Intent(this, AscoltoService::class.java)) }
 
-    private fun chiediEAvvia() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) avviaAscolto()
-        else requestPermissions(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    private var dopoPermesso: (() -> Unit)? = null
+
+    /** Esegue l'azione quando c'è il permesso del microfono, chiedendolo se serve. */
+    private fun conMicrofono(azione: () -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { azione(); return }
+        dopoPermesso = azione
+        requestPermissions(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             else arrayOf(Manifest.permission.RECORD_AUDIO), 1)
     }
 
+    private fun chiediEAvvia() = conMicrofono { proponiTaratura { avviaAscolto() } }
+
     override fun onRequestPermissionsResult(codice: Int, permessi: Array<String>, esiti: IntArray) {
         super.onRequestPermissionsResult(codice, permessi, esiti)
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) avviaAscolto()
+        val azione = dopoPermesso; dopoPermesso = null
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) azione?.invoke()
         else { Stato.messaggio = "Serve il permesso del microfono"; disegna() }
     }
 
     private companion object {
         const val FOTO = 7
-        val CHIARO = Tinta("#FAFBFB", "#D9DDDD", "#6E7477", "#1D2022")
-        val VERDE = Tinta("#2C8A52", "#1A6B3B", "#0B3F20", "#FFFFFF")
-        val GIALLO = Tinta("#FFD34D", "#F0AB00", "#946D00", "#1D2022")
+        val CHIARO = Stile.CHIARO; val VERDE = Stile.VERDE; val GIALLO = Stile.GIALLO
+
+        /** Frasi da leggere per la taratura: contengono le parole che servono in cantiere. */
+        val FRASI = listOf(
+            "Piano primo, stanza cucina, la parete è lunga quattro metri e venti.",
+            "La finestra è larga uno e quaranta e alta due metri e dieci.",
+            "Il soffitto del soggiorno è in cartongesso, misura cinque per tre e ottanta.",
+            "Aggiungi una nota: la porta del bagno va sostituita prima dell'estate.",
+            "Paraspigoli, zoccolini e tagli svedesi si misurano in metri lineari.",
+            "Questa è la mia voce e in cantiere voglio che ascolti soltanto me.")
     }
 
     private fun avviaAscolto() {

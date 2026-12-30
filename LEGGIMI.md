@@ -10,9 +10,5 @@ App Android (10 o successivo) per dettare le misure in cantiere senza internet e
 ## Con Android Studio
 Apri la cartella, attendi il caricamento, poi **Build > Build APK(s)**. Il modello vocale si scarica da solo.
 
-## Comandi
-Dopo un comando come "Parete" l'app aspetta le misure senza limiti di tempo, anche una alla volta.
-
-Piano primo · Stanza cucina · Parete, Parete a triangolo, Parete a trapezio · Finestra, Porta, Detrazione · Spalla, Larghezza · Soffitto, Soffitto a triangolo, Soffitto a trapezio · Detrazione soffitto · Aggiungi nota ... Fine nota · Aggiungi foto · Annulla · Ripeti ultima · Leggi stanza · Fine rilievo
-
-Finestre e porte vanno sotto l'ultima parete dettata. Le foto non superano 1 MB. A fine rilievo si apre WhatsApp con l'Excel allegato.
+## Istruzioni
+Tutti i comandi sono in `Istruzioni-Rilievi-cantiere.pdf`, aggiornato a ogni versione.

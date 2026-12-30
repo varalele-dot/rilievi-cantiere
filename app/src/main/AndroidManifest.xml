@@ -26,6 +26,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".SchizzoActivity"
+            android:theme="@style/TemaFoglio"
+            android:exported="false"
+            android:screenOrientation="portrait" />
         <service
             android:name=".AscoltoService"
             android:exported="false"

@@ -97,6 +97,76 @@ object Numeri {
         }
     }
 
+    /** Legge più misure dette di seguito, senza parole in mezzo: "tre e venti due quattro e dieci" = 3,20 2 4,10. Null se c'è una parola estranea. */
+    fun libere(tokens: List<String>): List<Double>? {
+        val t = tokens.filterNot { it in setOf("più", "per", "poi") }
+        val out = mutableListOf<Double>()
+        var i = 0
+        /** Un numero intero che comincia alla posizione j, con quante parole occupa. */
+        fun numero(j: Int): Pair<Int, Int>? {
+            var n = 0; var g: List<Int>? = null
+            while (j + n < t.size) {
+                val x = if (valore(t[j + n]) == null) null else gruppi(t.subList(j, j + n + 1))
+                if (x == null || x.size != 1) break
+                // "venti due" sono due misure: 22 arriva dal riconoscitore come una parola sola.
+                if (n > 0 && x[0] < 100) break
+                g = x; n++
+            }
+            return g?.let { it[0] to n }
+        }
+        fun unita(j: Int) = t.getOrNull(j).let { it == "metri" || it == "metro" }
+        while (i < t.size) {
+            val scritto = t[i].replace(',', '.')
+            if ('.' in scritto) {
+                var v = scritto.toDoubleOrNull() ?: return null
+                i++
+                if (unita(i)) i++ else if (t.getOrNull(i)?.startsWith("centimetr") == true) { v /= 100; i++ }
+                out.add(arrotonda(v)); continue
+            }
+            val (intero, n) = numero(i) ?: return null
+            i += n
+            var v = intero.toDouble()
+            val metri = unita(i)
+            if (metri) i++
+            val legame = t.getOrNull(i)
+            val j = if (legame == "e" || legame == "virgola") i + 1 else i
+            if (legame == "e" && t.getOrNull(j) in setOf("mezzo", "mezza")) { v += 0.5; i = j + 1 }
+            else {
+                var d = numero(j)
+                if (d != null && d.first == 0) d = numero(j + 1)?.takeIf { it.first in 1..9 }?.let { it.first to it.second + 1 }
+                    ?: if (legame == "virgola") 0 to 1 else null
+                val zero = t.getOrNull(j) == "zero"
+                val vale = d != null && d.first < 100 && (j > i || zero || (d.first >= 10 && intero < 20))
+                if (vale) {
+                    v = if (legame == "virgola" && !zero && d!!.first < 10) intero + d.first / 10.0 else intero + d!!.first / 100.0
+                    i = j + d.second
+                } else if (j > i) return null
+            }
+            if (t.getOrNull(i)?.startsWith("centimetr") == true) { if (!metri && (v % 1.0 == 0.0 || intero >= 100)) v = if (intero >= 100 && v % 1.0 != 0.0) (intero + Math.round((v - intero) * 100)) / 100.0 else v / 100; i++ }
+            else if (unita(i)) i++
+            out.add(arrotonda(v))
+        }
+        return out.ifEmpty { null }
+    }
+
+    /** Vero se la frase finisce con un numero intero: forse chi parla sta per dire i centimetri. */
+    fun sospesa(tokens: List<String>): Boolean {
+        val coda = tokens.takeLastWhile { valore(it) != null || it == "metri" || it == "metro" || it == "e" || it == "virgola" }
+        if (coda.isEmpty()) return false
+        if (coda.last() == "e" || coda.last() == "virgola") return coda.size > 1
+        if (coda.none { valore(it) != null }) return false
+        val ultima = libere(coda)?.lastOrNull() ?: return false
+        return ultima % 1.0 == 0.0 && ultima < 20 && coda.takeLast(2).none { it == "zero" }
+    }
+
+    /** Vero se la frase nuova può essere solo il seguito della misura rimasta in sospeso. */
+    fun prosegue(prima: List<String>, dopo: List<String>): Boolean {
+        val d = dopo.firstOrNull() ?: return false
+        if (!sospesa(prima)) return false
+        if (d == "e" || d == "virgola" || prima.last() == "e" || prima.last() == "virgola") return true
+        return (valore(d) ?: return false) in 10..99
+    }
+
     private fun arrotonda(v: Double) = Math.round(v * 1000) / 1000.0
 
     fun tokens(frase: String): List<String> = frase.lowercase()
