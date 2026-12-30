@@ -37,6 +37,8 @@ class Comandi(var rilievo: Rilievo = Rilievo()) {
     }
     private var attesa: Attesa? = null
     val inAttesa get() = attesa != null
+    /** "piano" o "stanza", se si aspetta il nome di uno dei due. */
+    val nomeAtteso get() = attesa?.takeIf { it.tipo == null }?.nome
     /** Un elenco di lunghezze aperto, da chiudere con "stop". */
     val inElenco get() = attesa?.elenco == true
 

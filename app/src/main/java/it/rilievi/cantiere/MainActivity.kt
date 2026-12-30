@@ -258,6 +258,8 @@ class MainActivity : Activity() {
             c.libero == Comandi.Libero.NOME_NOTA -> "Di' il titolo della nota" to "#FFD34D"
             c.libero != null -> "Scrivo la nota: chiudi con fine nota" to "#FFD34D"
             c.inElenco -> "Detta le misure: chiudi con stop" to "#FFD34D"
+            c.nomeAtteso == "piano" -> "Di' il piano" to "#FFD34D"
+            c.nomeAtteso != null -> "Di' la stanza" to "#FFD34D"
             c.inAttesa -> "Aspetto le misure" to "#FFD34D"
             Stato.ascolto -> "In ascolto" to "#7FE0A3"
             else -> "Microfono spento" to "#C9CECF"
