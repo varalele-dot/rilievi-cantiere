@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var sentito: TextView
     private lateinit var microfono: Button
     private lateinit var elenco: LinearLayout
+    private lateinit var logoPiccolo: LinearLayout
     private lateinit var scorri: ScrollView
     private val miniature = HashMap<String, Bitmap?>()
 
@@ -55,10 +56,16 @@ class MainActivity : Activity() {
         Stato.carica(this)
         piano = testo("", 15f, false, grigio)
         stanza = testo("", 28f, true, scuro).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        val testata = colonna(piano, stanza)
+        // Il logo piccolo accompagna il lavoro; a rilievo vuoto c'è quello grande al posto dell'elenco.
+        logoPiccolo = logo(36, 5, LinearLayout.HORIZONTAL)
+        val testata = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(colonna(piano, stanza), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(logoPiccolo, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+        }
 
         elenco = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(4)) }
-        scorri = ScrollView(this).apply { background = piastra("#E8EAEA", "#E8EAEA", "#A9AEB0", 12); addView(elenco); clipToOutline = true }
+        scorri = ScrollView(this).apply { background = piastra("#E8EAEA", "#E8EAEA", "#A9AEB0", 12); addView(elenco); isFillViewport = true; clipToOutline = true }
 
         stato = testo("", 14f, true, Color.WHITE)
         messaggio = testo("", 24f, true, Color.WHITE).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END }
@@ -135,6 +142,16 @@ class MainActivity : Activity() {
     private fun testo(s: String, dim: Float, grassetto: Boolean, colore: Int) = TextView(this).apply {
         text = s; textSize = dim; setTextColor(colore)
         if (grassetto) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    /** Le tre figure del logo della ditta. */
+    private fun logo(lato: Int, spazio: Int, verso: Int) = LinearLayout(this).apply {
+        orientation = verso; contentDescription = "Logo della ditta"
+        listOf(R.drawable.logo_blu, R.drawable.logo_grigio, R.drawable.logo_arancio).forEachIndexed { i, id ->
+            addView(ImageView(this@MainActivity).apply { setImageResource(id) }, LinearLayout.LayoutParams(dp(lato), dp(lato)).apply {
+                if (i > 0) { if (verso == LinearLayout.VERTICAL) topMargin = dp(spazio) else leftMargin = dp(spazio) }
+            })
+        }
     }
 
     private fun colonna(vararg v: View) = LinearLayout(this).apply {
@@ -271,7 +288,15 @@ class MainActivity : Activity() {
         microfono.text = if (Stato.ascolto) "Ferma" else "Avvia"
         elenco.removeAllViews()
         fun divisore() = elenco.addView(View(this).apply { setBackgroundColor(linea) }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1))))
-        if (c.rilievo.stanze.isEmpty()) elenco.addView(testo("Qui vedrai le misure. Premi Avvia e di' il piano, poi la stanza.", 17f, false, grigio).apply { setPadding(0, dp(12), 0, dp(12)) })
+        val vuoto = c.rilievo.stanze.isEmpty()
+        logoPiccolo.visibility = if (vuoto) View.GONE else View.VISIBLE
+        elenco.gravity = if (vuoto) Gravity.CENTER else Gravity.TOP
+        if (vuoto) {
+            elenco.addView(logo(84, 12, LinearLayout.VERTICAL), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
+            elenco.addView(testo(if (Stato.ascolto) "Qui compariranno le misure" else "Premi Avvia per iniziare", 16f, false, grigio).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(8))
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         for (s in c.rilievo.stanze) {
             elenco.addView(testo(listOf(s.piano, s.nome).filter { it.isNotEmpty() }.joinToString(", "), 18f, true, scuro).apply { setPadding(0, dp(12), 0, dp(6)) })
             var pareti = 0; var soffitti = 0
@@ -306,7 +331,7 @@ class MainActivity : Activity() {
                 elenco.addView(riga(nome, valore, figlia) { correggi(s, i, v) })
             }
         }
-        scorri.post { scorri.fullScroll(View.FOCUS_DOWN) }
+        if (!vuoto) scorri.post { scorri.fullScroll(View.FOCUS_DOWN) }
     }
 
     /** Tocca una misura per correggerla o eliminarla. */
