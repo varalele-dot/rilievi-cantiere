@@ -270,6 +270,8 @@ class MainActivity : Activity() {
         val ora = c.rilievo.stanze.lastOrNull()
         piano.text = listOf(if (ora != null) c.rilievo.titolo else "", ora?.piano ?: c.rilievo.piano).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { if (ora == null) "Nuovo rilievo" else "Rilievo in corso" }
         stanza.text = ora?.nome ?: c.rilievo.titolo.ifEmpty { "Rilievi cantiere" }
+        // Accanto al logo i nomi lunghi si scrivono più piccoli, per vederli interi.
+        stanza.textSize = if (ora != null && stanza.text.length > 12) 21f else 28f
         val (scritta, tinta) = when {
             c.libero == Comandi.Libero.TITOLO -> "Di' il nome del rilievo" to "#FFD34D"
             c.libero == Comandi.Libero.NOME_NOTA -> "Di' il titolo della nota" to "#FFD34D"
